@@ -1,0 +1,823 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.model.AppLanguage
+import com.example.model.AudioDiagnostics
+import com.example.model.BleDiagnostics
+import com.example.model.DisplayMode
+import com.example.model.HexDirection
+import com.example.model.HexLogEntry
+import com.example.model.RefreshRateOption
+import com.example.model.ThemePreset
+import com.example.model.UserPreferences
+import com.example.system.PermissionStatusItem
+import com.example.ui.HardwareCheckReport
+import com.example.ui.components.GlossyCard
+import com.example.ui.i18n.AppStrings
+import com.example.ui.theme.LocalGlossyPalette
+
+@Composable
+fun SettingsScreen(
+  strings: AppStrings,
+  prefs: UserPreferences,
+  onBack: () -> Unit,
+  onSetLanguage: (AppLanguage) -> Unit,
+  onSetDisplayMode: (DisplayMode) -> Unit,
+  onSetRefreshRate: (RefreshRateOption) -> Unit,
+  onToggleTouchControls: (Boolean) -> Unit,
+  onSetThemePreset: (ThemePreset) -> Unit,
+  onSetCustomRgb: (Int, Int, Int) -> Unit,
+  onSetLauncherIcon: (ThemePreset) -> Unit,
+  onClearCache: () -> Unit,
+  onOpenPermissions: () -> Unit,
+  onOpenBatteryOpt: () -> Unit,
+  onOpenHardwareCheck: () -> Unit,
+  onOpenAdvanced: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  BackHandler(onBack = onBack)
+  val palette = LocalGlossyPalette.current
+  var showRgbDialog by remember { mutableStateOf(false) }
+  var showAboutDialog by remember { mutableStateOf(false) }
+
+  Column(
+    modifier = modifier.fillMaxSize(),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    SettingsTopHeader(title = strings.settingsTitle, onBack = onBack)
+
+    // 1. Language, Display Mode, Refresh Rate
+    GlossyCard(modifier = Modifier.fillMaxWidth().weight(0.32f)) {
+      Column(
+        modifier = Modifier.fillMaxSize().padding(10.dp),
+        verticalArrangement = Arrangement.SpaceEvenly,
+      ) {
+        CompactSegmentRow(
+          label = strings.languageLabel,
+          options =
+            listOf(
+              Triple(strings.langSystem, prefs.language == AppLanguage.SYSTEM) {
+                onSetLanguage(AppLanguage.SYSTEM)
+              },
+              Triple(strings.langEnglish, prefs.language == AppLanguage.ENGLISH) {
+                onSetLanguage(AppLanguage.ENGLISH)
+              },
+              Triple(strings.langArabic, prefs.language == AppLanguage.ARABIC) {
+                onSetLanguage(AppLanguage.ARABIC)
+              },
+            ),
+        )
+        CompactSegmentRow(
+          label = strings.displayModeLabel,
+          options =
+            listOf(
+              Triple(strings.modeSystem, prefs.displayMode == DisplayMode.SYSTEM) {
+                onSetDisplayMode(DisplayMode.SYSTEM)
+              },
+              Triple(strings.modeDark, prefs.displayMode == DisplayMode.DARK) {
+                onSetDisplayMode(DisplayMode.DARK)
+              },
+              Triple(strings.modeLight, prefs.displayMode == DisplayMode.LIGHT) {
+                onSetDisplayMode(DisplayMode.LIGHT)
+              },
+            ),
+        )
+        CompactSegmentRow(
+          label = strings.refreshRateLabel,
+          options =
+            listOf(
+              Triple(strings.hzAuto, prefs.refreshRate == RefreshRateOption.AUTO) {
+                onSetRefreshRate(RefreshRateOption.AUTO)
+              },
+              Triple(strings.hz120, prefs.refreshRate == RefreshRateOption.HZ_120) {
+                onSetRefreshRate(RefreshRateOption.HZ_120)
+              },
+              Triple(strings.hz60, prefs.refreshRate == RefreshRateOption.HZ_60) {
+                onSetRefreshRate(RefreshRateOption.HZ_60)
+              },
+            ),
+        )
+      }
+    }
+
+    // 2. Touch Controls + 8 Themes + Custom RGB + 8 Launcher Icons
+    GlossyCard(modifier = Modifier.fillMaxWidth().weight(0.40f)) {
+      Column(
+        modifier = Modifier.fillMaxSize().padding(10.dp),
+        verticalArrangement = Arrangement.SpaceEvenly,
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = strings.touchControlsLabel,
+            color = palette.textPrimary,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+          )
+          Switch(
+            checked = prefs.touchControlsEnabled,
+            onCheckedChange = onToggleTouchControls,
+            modifier = Modifier.testTag("settings_touch_controls_switch"),
+          )
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = strings.themeColorLabel,
+            color = palette.textSecondary,
+            fontSize = 12.sp,
+            modifier = Modifier.width(86.dp),
+          )
+          Row(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            ThemePreset.selectableThemes.forEach { preset ->
+              val selected = prefs.themePreset == preset
+              Box(
+                modifier =
+                  Modifier.size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color(preset.primaryHex))
+                    .border(
+                      width = if (selected) 2.5.dp else 1.dp,
+                      color = if (selected) Color.White else palette.rimLight,
+                      shape = CircleShape,
+                    )
+                    .clickable { onSetThemePreset(preset) },
+              )
+            }
+            Box(
+              modifier =
+                Modifier.size(24.dp)
+                  .clip(CircleShape)
+                  .background(Color(prefs.customRed, prefs.customGreen, prefs.customBlue))
+                  .border(
+                    width = if (prefs.themePreset == ThemePreset.CUSTOM) 2.5.dp else 1.dp,
+                    color = Color.White,
+                    shape = CircleShape,
+                  )
+                  .clickable { showRgbDialog = true }
+                  .testTag("custom_rgb_button"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Palette,
+                contentDescription = strings.customRgbLabel,
+                tint = Color.White,
+                modifier = Modifier.size(14.dp),
+              )
+            }
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = strings.launcherIconLabel,
+            color = palette.textSecondary,
+            fontSize = 12.sp,
+            modifier = Modifier.width(86.dp),
+          )
+          Row(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            ThemePreset.selectableThemes.forEach { preset ->
+              val selected = prefs.launcherIconId == preset.id
+              Box(
+                modifier =
+                  Modifier.size(24.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(Color(preset.primaryHex))
+                    .border(
+                      width = if (selected) 2.dp else 1.dp,
+                      color = if (selected) Color.White else palette.rimLight,
+                      shape = RoundedCornerShape(7.dp),
+                    )
+                    .clickable { onSetLauncherIcon(preset) },
+              )
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Tools & Diagnostics Grid (2 rows x 3 buttons)
+    Column(
+      modifier = Modifier.fillMaxWidth().weight(0.28f),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().weight(1f),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        SettingsTileButton(
+          label = strings.clearCache,
+          icon = Icons.Rounded.DeleteSweep,
+          onClick = onClearCache,
+          modifier = Modifier.weight(1f),
+          testTagName = "settings_clear_cache",
+        )
+        SettingsTileButton(
+          label = strings.permissionsBtn,
+          icon = Icons.Rounded.Security,
+          onClick = onOpenPermissions,
+          modifier = Modifier.weight(1f),
+          testTagName = "settings_permissions",
+        )
+        SettingsTileButton(
+          label = strings.batteryOptBtn,
+          icon = Icons.Rounded.BatteryChargingFull,
+          onClick = onOpenBatteryOpt,
+          modifier = Modifier.weight(1f),
+          testTagName = "settings_battery_opt",
+        )
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth().weight(1f),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        SettingsTileButton(
+          label = strings.hardwareCheckBtn,
+          icon = Icons.Rounded.Build,
+          onClick = onOpenHardwareCheck,
+          modifier = Modifier.weight(1f),
+          testTagName = "settings_hardware_check",
+        )
+        SettingsTileButton(
+          label = strings.advancedBtn,
+          icon = Icons.Rounded.Terminal,
+          onClick = onOpenAdvanced,
+          modifier = Modifier.weight(1f),
+          testTagName = "settings_advanced_hex",
+        )
+        SettingsTileButton(
+          label = strings.aboutBtn,
+          icon = Icons.Rounded.Info,
+          onClick = { showAboutDialog = true },
+          modifier = Modifier.weight(1f),
+          testTagName = "settings_about",
+        )
+      }
+    }
+  }
+
+  if (showRgbDialog) {
+    var r by remember(prefs.customRed) { mutableIntStateOf(prefs.customRed) }
+    var g by remember(prefs.customGreen) { mutableIntStateOf(prefs.customGreen) }
+    var b by remember(prefs.customBlue) { mutableIntStateOf(prefs.customBlue) }
+    AlertDialog(
+      onDismissRequest = { showRgbDialog = false },
+      title = { Text(strings.customRgbLabel) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Box(
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(36.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(r, g, b)),
+          )
+          Text("R: $r")
+          Slider(value = r.toFloat(), onValueChange = { r = it.toInt() }, valueRange = 0f..255f)
+          Text("G: $g")
+          Slider(value = g.toFloat(), onValueChange = { g = it.toInt() }, valueRange = 0f..255f)
+          Text("B: $b")
+          Slider(value = b.toFloat(), onValueChange = { b = it.toInt() }, valueRange = 0f..255f)
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onSetCustomRgb(r, g, b)
+            showRgbDialog = false
+          },
+        ) { Text(strings.save) }
+      },
+      dismissButton = { TextButton(onClick = { showRgbDialog = false }) { Text(strings.close) } },
+    )
+  }
+
+  if (showAboutDialog) {
+    AlertDialog(
+      onDismissRequest = { showAboutDialog = false },
+      title = { Text(strings.aboutBtn) },
+      text = {
+        Text(
+          text = strings.aboutExactText,
+          fontWeight = FontWeight.Medium,
+          fontSize = 14.sp,
+        )
+      },
+      confirmButton = { TextButton(onClick = { showAboutDialog = false }) { Text(strings.close) } },
+    )
+  }
+}
+
+@Composable
+fun HardwareCheckScreen(
+  strings: AppStrings,
+  report: HardwareCheckReport,
+  bleDiagnostics: BleDiagnostics,
+  audioDiagnostics: AudioDiagnostics,
+  onRecheck: () -> Unit,
+  onBack: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  BackHandler(onBack = onBack)
+  val palette = LocalGlossyPalette.current
+
+  val items =
+    listOf(
+      strings.hwBluetoothOn to report.bluetoothOn,
+      strings.hwEarbudsPaired to report.earbudsPaired,
+      strings.hwBleConnected to report.bleConnected,
+      strings.hwServiceFound to report.rcspServiceFound,
+      strings.hwNotifyEnabled to report.notificationsEnabled,
+      strings.hwPacketsReceived to report.packetsReceived,
+      strings.hwBatteryParsed to report.batteryParsed,
+      strings.hwEqualizer to report.equalizerOk,
+      strings.hwBassBoost to report.bassBoostOk,
+      strings.hwLoudness to report.loudnessBoostOk,
+      strings.hwLocationPerm to report.locationPermOk,
+      strings.hwCallPerm to report.callControlPermOk,
+    )
+
+  Column(
+    modifier = modifier.fillMaxSize(),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    SettingsTopHeader(title = strings.hwTitle, onBack = onBack)
+
+    // 12-item compact 2-column grid (6 rows)
+    Column(
+      modifier = Modifier.fillMaxWidth().weight(1f),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      for (row in 0 until 6) {
+        Row(
+          modifier = Modifier.fillMaxWidth().weight(1f),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          for (col in 0 until 2) {
+            val (label, ok) = items[row * 2 + col]
+            GlossyCard(
+              modifier = Modifier.weight(1f).fillMaxSize(),
+              cornerRadius = 14.dp,
+              accentTint = if (ok) palette.success else palette.danger,
+            ) {
+              Row(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text = label,
+                  color = palette.textPrimary,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                  imageVector = if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.Error,
+                  contentDescription = if (ok) strings.hwPass else strings.hwFail,
+                  tint = if (ok) palette.success else palette.danger,
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+
+    GlossyCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp) {
+      Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+          text =
+            "MTU ${bleDiagnostics.mtu} · RX=${bleDiagnostics.packetCount} · EQ=${audioDiagnostics.equalizerBandCount}b · ${bleDiagnostics.deviceAddress}",
+          color = palette.textSecondary,
+          fontSize = 11.sp,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        if (!audioDiagnostics.globalSessionError.isNullOrBlank()) {
+          Text(
+            text = audioDiagnostics.globalSessionError,
+            color = palette.warning,
+            fontSize = 10.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        Text(
+          text = strings.hwUnverifiedNote,
+          color = palette.textSecondary,
+          fontSize = 10.sp,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+
+    Button(
+      onClick = onRecheck,
+      modifier = Modifier.fillMaxWidth().height(48.dp).testTag("hw_recheck_button"),
+    ) {
+      Icon(Icons.Rounded.Refresh, contentDescription = null)
+      Spacer(Modifier.width(8.dp))
+      Text(strings.hwRecheck, fontWeight = FontWeight.Bold)
+    }
+  }
+}
+
+@Composable
+fun AdvancedHexScreen(
+  strings: AppStrings,
+  prefs: UserPreferences,
+  hexLog: List<HexLogEntry>,
+  onSaveCommands: (String, String, String) -> Unit,
+  onSendHex: (String) -> Unit,
+  onClearLog: () -> Unit,
+  onBack: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  BackHandler(onBack = onBack)
+  val palette = LocalGlossyPalette.current
+
+  var unlockCmd by remember(prefs.savedUnlockCommand) { mutableStateOf(prefs.savedUnlockCommand) }
+  var touchOnCmd by remember(prefs.savedTouchOnCommand) { mutableStateOf(prefs.savedTouchOnCommand) }
+  var touchOffCmd by remember(prefs.savedTouchOffCommand) { mutableStateOf(prefs.savedTouchOffCommand) }
+  var customHex by remember { mutableStateOf("") }
+
+  Column(
+    modifier = modifier.fillMaxSize(),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    SettingsTopHeader(title = strings.advTitle, onBack = onBack)
+
+    // Saved unverified commands
+    GlossyCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Text(
+          text = strings.advSavedCommandsTitle,
+          color = palette.accentSecondary,
+          fontSize = 12.sp,
+          fontWeight = FontWeight.Bold,
+        )
+        OutlinedTextField(
+          value = unlockCmd,
+          onValueChange = { unlockCmd = it },
+          label = { Text(strings.advUnlockCmd, fontSize = 11.sp) },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          OutlinedTextField(
+            value = touchOnCmd,
+            onValueChange = { touchOnCmd = it },
+            label = { Text(strings.advTouchOnCmd, fontSize = 10.sp) },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+          )
+          OutlinedTextField(
+            value = touchOffCmd,
+            onValueChange = { touchOffCmd = it },
+            label = { Text(strings.advTouchOffCmd, fontSize = 10.sp) },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+          )
+        }
+        Button(
+          onClick = { onSaveCommands(unlockCmd, touchOnCmd, touchOffCmd) },
+          modifier = Modifier.fillMaxWidth().height(42.dp).testTag("save_unverified_cmds_button"),
+        ) { Text(strings.save) }
+      }
+    }
+
+    // Custom Hex Injection + Live Log
+    GlossyCard(modifier = Modifier.fillMaxWidth().weight(1f), cornerRadius = 16.dp) {
+      Column(
+        modifier = Modifier.fillMaxSize().padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = strings.advConsoleTitle,
+            color = palette.textPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+          )
+          TextButton(onClick = onClearLog, modifier = Modifier.height(32.dp)) {
+            Text(strings.clear, fontSize = 11.sp)
+          }
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          OutlinedTextField(
+            value = customHex,
+            onValueChange = { customHex = it },
+            placeholder = { Text(strings.advHexHint, fontSize = 11.sp) },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+          )
+          Button(
+            onClick = { onSendHex(customHex) },
+            modifier = Modifier.height(48.dp).testTag("send_custom_hex_button"),
+          ) { Text(strings.send) }
+        }
+        Column(
+          modifier = Modifier.fillMaxWidth().weight(1f),
+          verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+          if (hexLog.isEmpty()) {
+            Text(text = strings.advNoFrames, color = palette.textSecondary, fontSize = 11.sp)
+          } else {
+            hexLog.take(6).forEach { entry ->
+              val dirColor =
+                when (entry.direction) {
+                  HexDirection.TX -> palette.accentSecondary
+                  HexDirection.RX -> palette.success
+                  HexDirection.SYS -> palette.warning
+                }
+              Text(
+                text = "[${entry.direction.name}] ${entry.hex} (${entry.note})",
+                color = dirColor,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun PermissionsScreen(
+  strings: AppStrings,
+  permissions: List<PermissionStatusItem>,
+  onRequestAll: () -> Unit,
+  onOpenAppSettings: () -> Unit,
+  onBack: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  BackHandler(onBack = onBack)
+  val palette = LocalGlossyPalette.current
+
+  Column(
+    modifier = modifier.fillMaxSize(),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    SettingsTopHeader(title = strings.permTitle, onBack = onBack)
+
+    Column(
+      modifier = Modifier.fillMaxWidth().weight(1f),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      permissions.forEach { item ->
+        GlossyCard(
+          modifier = Modifier.fillMaxWidth().weight(1f),
+          cornerRadius = 14.dp,
+          accentTint = if (item.granted) palette.success else palette.warning,
+        ) {
+          Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = item.key,
+              color = palette.textPrimary,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+            )
+            Text(
+              text = if (item.granted) strings.permGranted else strings.permMissing,
+              color = if (item.granted) palette.success else palette.warning,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+      }
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Button(
+        onClick = onRequestAll,
+        modifier = Modifier.weight(1f).height(48.dp).testTag("perm_grant_button"),
+      ) { Text(strings.permRequestAll, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+      OutlinedButton(
+        onClick = onOpenAppSettings,
+        modifier = Modifier.weight(1f).height(48.dp).testTag("perm_open_settings_button"),
+      ) { Text(strings.permOpenSettings, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    }
+  }
+}
+
+@Composable
+private fun SettingsTopHeader(title: String, onBack: () -> Unit) {
+  val palette = LocalGlossyPalette.current
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    IconButton(
+      onClick = onBack,
+      modifier = Modifier.size(48.dp).testTag("subscreen_back_button"),
+    ) {
+      Icon(
+        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+        contentDescription = "Back",
+        tint = palette.textPrimary,
+      )
+    }
+    Text(
+      text = title,
+      color = palette.textPrimary,
+      fontWeight = FontWeight.ExtraBold,
+      fontSize = 18.sp,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+private fun CompactSegmentRow(
+  label: String,
+  options: List<Triple<String, Boolean, () -> Unit>>,
+) {
+  val palette = LocalGlossyPalette.current
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    Text(
+      text = label,
+      color = palette.textSecondary,
+      fontSize = 12.sp,
+      modifier = Modifier.width(68.dp),
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+    Row(
+      modifier = Modifier.weight(1f),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      options.forEach { (title, selected, onClick) ->
+        Box(
+          modifier =
+            Modifier.weight(1f)
+              .clip(RoundedCornerShape(10.dp))
+              .background(if (selected) palette.accentPrimary else palette.gaugeTrack)
+              .clickable(onClick = onClick)
+              .padding(vertical = 6.dp, horizontal = 4.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = title,
+            color = if (selected) Color.White else palette.textPrimary,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SettingsTileButton(
+  label: String,
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  testTagName: String,
+) {
+  val palette = LocalGlossyPalette.current
+  GlossyCard(
+    modifier = modifier.fillMaxSize(),
+    cornerRadius = 16.dp,
+    onClick = onClick,
+    testTagName = testTagName,
+  ) {
+    Column(
+      modifier = Modifier.fillMaxSize().padding(6.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center,
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = label,
+        tint = palette.accentSecondary,
+        modifier = Modifier.size(20.dp),
+      )
+      Spacer(Modifier.height(4.dp))
+      Text(
+        text = label,
+        color = palette.textPrimary,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}

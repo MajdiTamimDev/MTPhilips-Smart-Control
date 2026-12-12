@@ -1,0 +1,155 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.AppLanguage
+import com.example.model.DisplayMode
+import com.example.model.RefreshRateOption
+import com.example.model.SavedLocation
+import com.example.model.ThemePreset
+import com.example.model.UserPreferences
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "tat3020_prefs")
+
+class AppPreferencesRepository(private val context: Context) {
+
+  private object Keys {
+    val LANGUAGE = stringPreferencesKey("language")
+    val DISPLAY_MODE = stringPreferencesKey("display_mode")
+    val REFRESH_RATE = stringPreferencesKey("refresh_rate")
+    val THEME_ID = stringPreferencesKey("theme_id")
+    val CUSTOM_R = intPreferencesKey("custom_r")
+    val CUSTOM_G = intPreferencesKey("custom_g")
+    val CUSTOM_B = intPreferencesKey("custom_b")
+    val LAUNCHER_ICON_ID = stringPreferencesKey("launcher_icon_id")
+    val SAVED_UNLOCK_CMD = stringPreferencesKey("saved_unlock_cmd")
+    val SAVED_TOUCH_ON_CMD = stringPreferencesKey("saved_touch_on_cmd")
+    val SAVED_TOUCH_OFF_CMD = stringPreferencesKey("saved_touch_off_cmd")
+    val TOUCH_CONTROLS_ENABLED = booleanPreferencesKey("touch_controls_enabled")
+    val LAST_LAT = doublePreferencesKey("last_lat")
+    val LAST_LON = doublePreferencesKey("last_lon")
+    val LAST_LOC_TIME = longPreferencesKey("last_loc_time")
+    val VOLUME_PERCENT = intPreferencesKey("volume_percent")
+    val EQ_PRESET_INDEX = intPreferencesKey("eq_preset_index")
+    val EQ_BANDS = stringPreferencesKey("eq_bands")
+    val BASS_BOOST = intPreferencesKey("bass_boost")
+  }
+
+  val preferencesFlow: Flow<UserPreferences> =
+    context.dataStore.data.map { prefs ->
+      val lat = prefs[Keys.LAST_LAT]
+      val lon = prefs[Keys.LAST_LON]
+      val locTime = prefs[Keys.LAST_LOC_TIME]
+      val savedLoc =
+        if (lat != null && lon != null && locTime != null) {
+          SavedLocation(lat, lon, locTime)
+        } else {
+          null
+        }
+      val bandList =
+        prefs[Keys.EQ_BANDS]
+          ?.split(",")
+          ?.mapNotNull { it.trim().toIntOrNull() }
+          ?.takeIf { it.size == 5 } ?: listOf(0, 0, 0, 0, 0)
+
+      UserPreferences(
+        language =
+          prefs[Keys.LANGUAGE]?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
+            ?: AppLanguage.SYSTEM,
+        displayMode =
+          prefs[Keys.DISPLAY_MODE]?.let { runCatching { DisplayMode.valueOf(it) }.getOrNull() }
+            ?: DisplayMode.SYSTEM,
+        refreshRate =
+          prefs[Keys.REFRESH_RATE]?.let {
+            runCatching { RefreshRateOption.valueOf(it) }.getOrNull()
+          } ?: RefreshRateOption.AUTO,
+        themePreset = ThemePreset.fromId(prefs[Keys.THEME_ID] ?: ThemePreset.SAPPHIRE.id),
+        customRed = prefs[Keys.CUSTOM_R] ?: 37,
+        customGreen = prefs[Keys.CUSTOM_G] ?: 99,
+        customBlue = prefs[Keys.CUSTOM_B] ?: 235,
+        launcherIconId = prefs[Keys.LAUNCHER_ICON_ID] ?: ThemePreset.SAPPHIRE.id,
+        savedUnlockCommand = prefs[Keys.SAVED_UNLOCK_CMD] ?: "",
+        savedTouchOnCommand = prefs[Keys.SAVED_TOUCH_ON_CMD] ?: "",
+        savedTouchOffCommand = prefs[Keys.SAVED_TOUCH_OFF_CMD] ?: "",
+        touchControlsEnabled = prefs[Keys.TOUCH_CONTROLS_ENABLED] ?: true,
+        savedLocation = savedLoc,
+        volumePercent = (prefs[Keys.VOLUME_PERCENT] ?: 70).coerceIn(0, 150),
+        eqPresetIndex = prefs[Keys.EQ_PRESET_INDEX] ?: 0,
+        eqBandLevelsMillibels = bandList,
+        bassBoostStrength = (prefs[Keys.BASS_BOOST] ?: 0).coerceIn(0, 1000),
+      )
+    }
+
+  suspend fun setLanguage(language: AppLanguage) {
+    context.dataStore.edit { it[Keys.LANGUAGE] = language.name }
+  }
+
+  suspend fun setDisplayMode(mode: DisplayMode) {
+    context.dataStore.edit { it[Keys.DISPLAY_MODE] = mode.name }
+  }
+
+  suspend fun setRefreshRate(option: RefreshRateOption) {
+    context.dataStore.edit { it[Keys.REFRESH_RATE] = option.name }
+  }
+
+  suspend fun setThemePreset(preset: ThemePreset) {
+    context.dataStore.edit { it[Keys.THEME_ID] = preset.id }
+  }
+
+  suspend fun setCustomRgb(r: Int, g: Int, b: Int) {
+    context.dataStore.edit {
+      it[Keys.THEME_ID] = ThemePreset.CUSTOM.id
+      it[Keys.CUSTOM_R] = r.coerceIn(0, 255)
+      it[Keys.CUSTOM_G] = g.coerceIn(0, 255)
+      it[Keys.CUSTOM_B] = b.coerceIn(0, 255)
+    }
+  }
+
+  suspend fun setLauncherIcon(iconId: String) {
+    context.dataStore.edit { it[Keys.LAUNCHER_ICON_ID] = iconId }
+  }
+
+  suspend fun setSavedCommands(unlock: String, touchOn: String, touchOff: String) {
+    context.dataStore.edit {
+      it[Keys.SAVED_UNLOCK_CMD] = unlock.trim()
+      it[Keys.SAVED_TOUCH_ON_CMD] = touchOn.trim()
+      it[Keys.SAVED_TOUCH_OFF_CMD] = touchOff.trim()
+    }
+  }
+
+  suspend fun setTouchControlsEnabled(enabled: Boolean) {
+    context.dataStore.edit { it[Keys.TOUCH_CONTROLS_ENABLED] = enabled }
+  }
+
+  suspend fun saveLocation(location: SavedLocation) {
+    context.dataStore.edit {
+      it[Keys.LAST_LAT] = location.latitude
+      it[Keys.LAST_LON] = location.longitude
+      it[Keys.LAST_LOC_TIME] = location.timestampMillis
+    }
+  }
+
+  suspend fun saveAudioSettings(
+    volumePercent: Int,
+    eqPresetIndex: Int,
+    bandLevels: List<Int>,
+    bassBoost: Int,
+  ) {
+    context.dataStore.edit {
+      it[Keys.VOLUME_PERCENT] = volumePercent.coerceIn(0, 150)
+      it[Keys.EQ_PRESET_INDEX] = eqPresetIndex
+      it[Keys.EQ_BANDS] = bandLevels.joinToString(",")
+      it[Keys.BASS_BOOST] = bassBoost.coerceIn(0, 1000)
+    }
+  }
+}

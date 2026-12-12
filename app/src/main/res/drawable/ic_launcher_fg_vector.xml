@@ -1,0 +1,38 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle soundwave ring -->
+    <path
+        android:pathData="M54,78 C36,78 24,73 24,67 C24,61 36,56 54,56 C72,56 84,61 84,67 C84,73 72,78 54,78 Z"
+        android:strokeWidth="1.8"
+        android:strokeColor="#66FFFFFF"
+        android:fillColor="#00000000" />
+    <!-- Smart charging case body -->
+    <path
+        android:pathData="M34,54 C34,47 39,43 54,43 C69,43 74,47 74,54 L74,64 C74,70 69,73 54,73 C39,73 34,70 34,64 Z"
+        android:fillColor="#F1F5F9" />
+    <!-- Case screen bezel -->
+    <path
+        android:pathData="M42,48 L66,48 C68.2,48 70,49.8 70,52 L70,63 C70,65.2 68.2,67 66,67 L42,67 C39.8,67 38,65.2 38,63 L38,52 C38,49.8 39.8,48 42,48 Z"
+        android:fillColor="#0F172A" />
+    <!-- Case screen accent bar -->
+    <path
+        android:pathData="M43,55 L65,55 C66.1,55 67,55.9 67,57 C67,58.1 66.1,59 65,59 L43,59 C41.9,59 41,58.1 41,57 C41,55.9 41.9,55 43,55 Z"
+        android:fillColor="#38BDF8" />
+    <!-- Left earbud -->
+    <path
+        android:pathData="M37,33 C37,28.5 40.5,25 45,25 C48.5,25 51,27.5 51,31 C51,34 49,36 47.5,37.5 L47.5,45.5 C47.5,46.9 46.4,48 45,48 C43.6,48 42.5,46.9 42.5,45.5 L42.5,38.5 C39.3,38.2 37,36 37,33 Z"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M41.5,32 A3,3 0 1,1 47.5,32 A3,3 0 1,1 41.5,32 Z"
+        android:fillColor="#38BDF8" />
+    <!-- Right earbud -->
+    <path
+        android:pathData="M71,33 C71,28.5 67.5,25 63,25 C59.5,25 57,27.5 57,31 C57,34 59,36 60.5,37.5 L60.5,45.5 C60.5,46.9 61.6,48 63,48 C64.4,48 65.5,46.9 65.5,45.5 L65.5,38.5 C68.7,38.2 71,36 71,33 Z"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M60.5,32 A3,3 0 1,1 66.5,32 A3,3 0 1,1 60.5,32 Z"
+        android:fillColor="#38BDF8" />
+</vector>

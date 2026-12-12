@@ -1,0 +1,6 @@
+{
+  "name": "Philips Smart Control",
+  "description": "Smart BLE controller, audio equalizer, and charging case companion for Philips TAT3020 earbuds.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
