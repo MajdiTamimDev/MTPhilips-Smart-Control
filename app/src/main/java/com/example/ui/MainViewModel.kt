@@ -211,6 +211,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun setAncMode(mode: AncMode) {
     if (connectionState.value != BleConnectionState.CONNECTED) {
       showToast(currentStrings().notConnectedWarning)
+      return
     }
     ble.setAncMode(mode)
   }
@@ -218,6 +219,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun toggleGameMode(enabled: Boolean) {
     if (connectionState.value != BleConnectionState.CONNECTED) {
       showToast(currentStrings().notConnectedWarning)
+      return
     }
     ble.setGameMode(enabled)
   }
@@ -230,11 +232,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ble.setFindRing(enabled)
   }
 
-  // Unverified saved commands (honestly warn when not set)
+  // Unverified saved commands (honestly warn when not set or disconnected)
   fun unlockCaseScreen() {
     val cmd = preferences.value.savedUnlockCommand
     if (cmd.isBlank()) {
       showToast(currentStrings().commandNotSet)
+      return
+    }
+    if (connectionState.value != BleConnectionState.CONNECTED) {
+      showToast(currentStrings().notConnectedWarning)
       return
     }
     if (!ble.sendHexCommand(cmd, "Unlock case screen")) {
@@ -247,6 +253,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val cmd = if (enabled) p.savedTouchOnCommand else p.savedTouchOffCommand
     if (cmd.isBlank()) {
       showToast(currentStrings().commandNotSet)
+      return
+    }
+    if (connectionState.value != BleConnectionState.CONNECTED) {
+      showToast(currentStrings().notConnectedWarning)
       return
     }
     if (ble.sendHexCommand(cmd, "Touch controls -> $enabled")) {
@@ -269,9 +279,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun sendCustomHex(hex: String) {
-    if (!ble.sendHexCommand(hex, "Manual hex injection")) {
+    if (RcspProtocol.hexToBytes(hex) == null) {
       showToast(currentStrings().msgInvalidHex)
+      return
     }
+    if (connectionState.value != BleConnectionState.CONNECTED) {
+      showToast(currentStrings().notConnectedWarning)
+      return
+    }
+    ble.sendHexCommand(hex, "Manual hex injection")
   }
 
   fun clearHexLog() = ble.clearHexLog()

@@ -70,7 +70,9 @@ class Tat3020BleService : Service() {
           }
       }
 
-    ble.connectOrScan()
+    if (ble.connectionState.value == BleConnectionState.DISCONNECTED) {
+      ble.connectOrScan()
+    }
     return START_STICKY
   }
 

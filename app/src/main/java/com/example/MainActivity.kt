@@ -198,6 +198,9 @@ private fun MainAppRoot(
       }
 
       OverlayRoute.HARDWARE_CHECK -> {
+        LaunchedEffect(connectionState, bleDiag) {
+          viewModel.refreshHardwareCheck()
+        }
         HardwareCheckScreen(
           strings = strings,
           report = hardwareReport,

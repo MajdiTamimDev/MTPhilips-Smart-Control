@@ -447,37 +447,56 @@ fun MediaScreen(
       }
     }
 
-    // 4. ANC Segmented Control + Game Mode
+    // 4. ANC Segmented Control + Game Mode (synced with real BLE connection state)
     GlossyCard(modifier = Modifier.fillMaxWidth().weight(0.28f)) {
       Column(
         modifier = Modifier.fillMaxSize().padding(12.dp),
         verticalArrangement = Arrangement.SpaceBetween,
       ) {
-        Text(
-          text = strings.ancLabel,
-          color = palette.textSecondary,
-          fontSize = 12.sp,
-          fontWeight = FontWeight.SemiBold,
-        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = strings.ancLabel,
+            color = palette.textSecondary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+          )
+          if (!isConnected) {
+            Text(
+              text = strings.notConnectedWarning,
+              color = palette.danger,
+              fontSize = 10.sp,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
         Row(
           modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 4.dp),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           AncSegmentButton(
             label = strings.ancOn,
-            selected = ancMode == AncMode.ANC,
+            selected = isConnected && ancMode == AncMode.ANC,
+            enabled = isConnected,
             onClick = { onAncSelect(AncMode.ANC) },
             modifier = Modifier.weight(1f).fillMaxHeight().testTag("anc_on_button"),
           )
           AncSegmentButton(
             label = strings.ancAmbient,
-            selected = ancMode == AncMode.TRANSPARENCY,
+            selected = isConnected && ancMode == AncMode.TRANSPARENCY,
+            enabled = isConnected,
             onClick = { onAncSelect(AncMode.TRANSPARENCY) },
             modifier = Modifier.weight(1f).fillMaxHeight().testTag("anc_ambient_button"),
           )
           AncSegmentButton(
             label = strings.ancOff,
-            selected = ancMode == AncMode.OFF,
+            selected = isConnected && ancMode == AncMode.OFF,
+            enabled = isConnected,
             onClick = { onAncSelect(AncMode.OFF) },
             modifier = Modifier.weight(1f).fillMaxHeight().testTag("anc_off_button"),
           )
@@ -491,19 +510,19 @@ fun MediaScreen(
             Icon(
               imageVector = Icons.Rounded.SportsEsports,
               contentDescription = strings.gameMode,
-              tint = if (gameMode) palette.accentSecondary else palette.textSecondary,
+              tint = if (isConnected && gameMode) palette.accentSecondary else palette.textSecondary,
               modifier = Modifier.size(20.dp),
             )
             Spacer(Modifier.width(8.dp))
             Text(
               text = strings.gameMode,
-              color = palette.textPrimary,
+              color = if (isConnected) palette.textPrimary else palette.textSecondary,
               fontWeight = FontWeight.Bold,
               fontSize = 14.sp,
             )
           }
           Switch(
-            checked = gameMode,
+            checked = isConnected && gameMode,
             onCheckedChange = onGameModeToggle,
             modifier = Modifier.testTag("media_game_mode_switch"),
           )
@@ -519,15 +538,17 @@ fun AncSegmentButton(
   selected: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  enabled: Boolean = true,
 ) {
   val palette = LocalGlossyPalette.current
   val shape = RoundedCornerShape(14.dp)
+  val isSelected = selected && enabled
   Box(
     modifier =
       modifier
         .clip(shape)
         .background(
-          if (selected) {
+          if (isSelected) {
             Brush.verticalGradient(listOf(palette.accentSecondary, palette.accentPrimary))
           } else {
             Brush.verticalGradient(listOf(palette.cardTop, palette.cardBottom))
@@ -535,7 +556,7 @@ fun AncSegmentButton(
         )
         .border(
           width = 1.dp,
-          color = if (selected) Color.White.copy(alpha = 0.5f) else palette.rimLight,
+          color = if (isSelected) Color.White.copy(alpha = 0.5f) else palette.rimLight,
           shape = shape,
         )
         .clickable(onClick = onClick)
@@ -544,7 +565,12 @@ fun AncSegmentButton(
   ) {
     Text(
       text = label,
-      color = if (selected) Color.White else palette.textPrimary,
+      color =
+        when {
+          isSelected -> Color.White
+          enabled -> palette.textPrimary
+          else -> palette.textSecondary
+        },
       fontWeight = FontWeight.Bold,
       fontSize = 13.sp,
       maxLines = 1,

@@ -116,6 +116,7 @@ fun CaseScreen(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalGlossyPalette.current
+  val isConnected = connectionState == BleConnectionState.CONNECTED
   var activeDialog by remember { mutableStateOf<CaseDialogType?>(null) }
 
   // Outer Smart Case Bezel Mock
@@ -195,7 +196,7 @@ fun CaseScreen(
           CaseTile(
             label = strings.tileNoise,
             icon = Icons.Rounded.Headset,
-            highlighted = ancMode == AncMode.ANC || ancMode == AncMode.TRANSPARENCY,
+            highlighted = isConnected && (ancMode == AncMode.ANC || ancMode == AncMode.TRANSPARENCY),
             onClick = { activeDialog = CaseDialogType.NOISE },
             testTagName = "case_tile_noise",
             modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -211,7 +212,7 @@ fun CaseScreen(
           CaseTile(
             label = strings.tileFind,
             icon = Icons.Rounded.LocationSearching,
-            highlighted = ringState,
+            highlighted = isConnected && ringState,
             onClick = { activeDialog = CaseDialogType.FIND },
             testTagName = "case_tile_find",
             modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -241,7 +242,7 @@ fun CaseScreen(
           CaseTile(
             label = strings.tileGame,
             icon = Icons.Rounded.SportsEsports,
-            highlighted = gameMode,
+            highlighted = isConnected && gameMode,
             onClick = { activeDialog = CaseDialogType.GAME },
             testTagName = "case_tile_game",
             modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -269,6 +270,14 @@ fun CaseScreen(
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
               )
+              if (!isConnected) {
+                Text(
+                  text = strings.notConnectedWarning,
+                  color = palette.danger,
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
               Text(
                 text = if (savedUnlockCmdSet) "RCSP Ready" else strings.commandNotSetHint,
                 color = if (savedUnlockCmdSet) palette.success else palette.warning,
@@ -333,25 +342,36 @@ fun CaseScreen(
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
               )
+              if (!isConnected) {
+                Text(
+                  text = strings.notConnectedWarning,
+                  color = palette.danger,
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
               Row(
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
               ) {
                 AncSegmentButton(
                   label = strings.ancOn,
-                  selected = ancMode == AncMode.ANC,
+                  selected = isConnected && ancMode == AncMode.ANC,
+                  enabled = isConnected,
                   onClick = { onAncSelect(AncMode.ANC) },
                   modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
                 AncSegmentButton(
                   label = strings.ancAmbient,
-                  selected = ancMode == AncMode.TRANSPARENCY,
+                  selected = isConnected && ancMode == AncMode.TRANSPARENCY,
+                  enabled = isConnected,
                   onClick = { onAncSelect(AncMode.TRANSPARENCY) },
                   modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
                 AncSegmentButton(
                   label = strings.ancOff,
-                  selected = ancMode == AncMode.OFF,
+                  selected = isConnected && ancMode == AncMode.OFF,
+                  enabled = isConnected,
                   onClick = { onAncSelect(AncMode.OFF) },
                   modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
@@ -453,17 +473,25 @@ fun CaseScreen(
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
               )
+              if (!isConnected) {
+                Text(
+                  text = strings.notConnectedWarning,
+                  color = palette.danger,
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
               ) {
                 Text(
-                  text = if (gameMode) strings.on else strings.off,
+                  text = if (isConnected && gameMode) strings.on else strings.off,
                   color = palette.textPrimary,
                   fontWeight = FontWeight.SemiBold,
                 )
-                Switch(checked = gameMode, onCheckedChange = onGameModeToggle)
+                Switch(checked = isConnected && gameMode, onCheckedChange = onGameModeToggle)
               }
             }
           }
