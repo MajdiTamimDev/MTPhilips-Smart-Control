@@ -528,6 +528,14 @@ fun AdvancedHexScreen(
   var touchOnCmd by remember(prefs.savedTouchOnCommand) { mutableStateOf(prefs.savedTouchOnCommand) }
   var touchOffCmd by remember(prefs.savedTouchOffCommand) { mutableStateOf(prefs.savedTouchOffCommand) }
   var customHex by remember { mutableStateOf("") }
+  var showSavedEditor by remember { mutableStateOf(false) }
+  var rxOnlyFilter by remember { mutableStateOf(false) }
+
+  val latestRx = remember(hexLog) { hexLog.firstOrNull { it.direction == HexDirection.RX } }
+  val visibleLog =
+    remember(hexLog, rxOnlyFilter) {
+      if (rxOnlyFilter) hexLog.filter { it.direction == HexDirection.RX } else hexLog
+    }
 
   Column(
     modifier = modifier.fillMaxSize(),
@@ -535,52 +543,70 @@ fun AdvancedHexScreen(
   ) {
     SettingsTopHeader(title = strings.advTitle, onBack = onBack)
 
-    // Saved unverified commands (compact card)
-    GlossyCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
+    // Collapsible Saved Unverified Commands card so Live RX/TX Log gets full viewport room
+    GlossyCard(
+      modifier = Modifier.fillMaxWidth(),
+      cornerRadius = 16.dp,
+      onClick = { showSavedEditor = !showSavedEditor },
+    ) {
       Column(
         modifier = Modifier.fillMaxWidth().padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        Text(
-          text = strings.advSavedCommandsTitle,
-          color = palette.accentSecondary,
-          fontSize = 12.sp,
-          fontWeight = FontWeight.Bold,
-        )
-        OutlinedTextField(
-          value = unlockCmd,
-          onValueChange = { unlockCmd = it },
-          label = { Text(strings.advUnlockCmd, fontSize = 11.sp) },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          OutlinedTextField(
-            value = touchOnCmd,
-            onValueChange = { touchOnCmd = it },
-            label = { Text(strings.advTouchOnCmd, fontSize = 10.sp) },
-            singleLine = true,
-            modifier = Modifier.weight(1f),
+          Text(
+            text = strings.advSavedCommandsTitle,
+            color = palette.accentSecondary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
           )
-          OutlinedTextField(
-            value = touchOffCmd,
-            onValueChange = { touchOffCmd = it },
-            label = { Text(strings.advTouchOffCmd, fontSize = 10.sp) },
-            singleLine = true,
-            modifier = Modifier.weight(1f),
+          Text(
+            text = if (showSavedEditor) "▲" else "▼",
+            color = palette.accentSecondary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
           )
         }
-        Button(
-          onClick = { onSaveCommands(unlockCmd, touchOnCmd, touchOffCmd) },
-          modifier = Modifier.fillMaxWidth().height(40.dp).testTag("save_unverified_cmds_button"),
-        ) { Text(strings.save) }
+        if (showSavedEditor) {
+          OutlinedTextField(
+            value = unlockCmd,
+            onValueChange = { unlockCmd = it },
+            label = { Text(strings.advUnlockCmd, fontSize = 11.sp) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            OutlinedTextField(
+              value = touchOnCmd,
+              onValueChange = { touchOnCmd = it },
+              label = { Text(strings.advTouchOnCmd, fontSize = 10.sp) },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+              value = touchOffCmd,
+              onValueChange = { touchOffCmd = it },
+              label = { Text(strings.advTouchOffCmd, fontSize = 10.sp) },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+          }
+          Button(
+            onClick = { onSaveCommands(unlockCmd, touchOnCmd, touchOffCmd) },
+            modifier = Modifier.fillMaxWidth().height(40.dp).testTag("save_unverified_cmds_button"),
+          ) { Text(strings.save) }
+        }
       }
     }
 
-    // Custom Hex Injection + Query Now + Copy Log + Live RX/TX Log
+    // Custom Hex Injection + Query Now + Copy Log + RX Filter + Live RX/TX Log
     GlossyCard(modifier = Modifier.fillMaxWidth().weight(1f), cornerRadius = 16.dp) {
       Column(
         modifier = Modifier.fillMaxSize().padding(10.dp),
@@ -600,7 +626,22 @@ fun AdvancedHexScreen(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
           )
-          Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+          Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+              modifier =
+                Modifier.clip(RoundedCornerShape(8.dp))
+                  .background(if (rxOnlyFilter) palette.success else palette.gaugeTrack)
+                  .clickable { rxOnlyFilter = !rxOnlyFilter }
+                  .padding(horizontal = 8.dp, vertical = 4.dp)
+                  .testTag("rx_filter_button"),
+            ) {
+              Text(
+                text = if (rxOnlyFilter) "RX" else "ALL",
+                color = if (rxOnlyFilter) Color.White else palette.textPrimary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+              )
+            }
             TextButton(
               onClick = onQueryNow,
               modifier = Modifier.height(32.dp).testTag("query_now_button"),
@@ -619,6 +660,32 @@ fun AdvancedHexScreen(
             ) { Text(strings.clear, fontSize = 10.sp, maxLines = 1) }
           }
         }
+
+        // Pinned Last RX Banner
+        Box(
+          modifier =
+            Modifier.fillMaxWidth()
+              .clip(RoundedCornerShape(8.dp))
+              .background(palette.success.copy(alpha = 0.12f))
+              .border(1.dp, palette.success.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+              .padding(horizontal = 8.dp, vertical = 5.dp),
+        ) {
+          Text(
+            text =
+              if (latestRx != null) {
+                "LAST RX: ${latestRx.hex}"
+              } else {
+                "LAST RX: --"
+              },
+            color = palette.success,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -640,10 +707,10 @@ fun AdvancedHexScreen(
           modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
           verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-          if (hexLog.isEmpty()) {
+          if (visibleLog.isEmpty()) {
             Text(text = strings.advNoFrames, color = palette.textSecondary, fontSize = 11.sp)
           } else {
-            hexLog.take(14).forEach { entry ->
+            visibleLog.take(18).forEach { entry ->
               val dirColor =
                 when (entry.direction) {
                   HexDirection.TX -> palette.accentSecondary

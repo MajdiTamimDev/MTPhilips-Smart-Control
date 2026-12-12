@@ -600,18 +600,18 @@ class Tat3020BleManager(
   private fun handleCharacteristicNotify(chunk: ByteArray) {
     if (chunk.isEmpty()) return
     val rawHex = RcspProtocol.bytesToHex(chunk)
+    appendHexLog(HexDirection.RX, rawHex, "Notify ${chunk.size}B")
+
     val frames = reassembler.appendAndExtract(chunk)
-    if (frames.isEmpty()) {
-      appendHexLog(HexDirection.RX, rawHex, "Raw chunk (${chunk.size}B)")
-      return
-    }
     for (frame in frames) {
       val frameHex = RcspProtocol.bytesToHex(frame.rawBytes)
-      appendHexLog(
-        HexDirection.RX,
-        frameHex,
-        String.format(Locale.US, "Frame op=0x%02X len=%d", frame.opcode, frame.payload.size),
-      )
+      if (frameHex != rawHex) {
+        appendHexLog(
+          HexDirection.RX,
+          frameHex,
+          String.format(Locale.US, "Frame op=0x%02X len=%d", frame.opcode, frame.payload.size),
+        )
+      }
       _diagnostics.update { it.copy(packetCount = it.packetCount + 1) }
       val effect = RcspProtocol.inspectFrame(frame)
       if (effect.battery != null && effect.batteryParsed) {
