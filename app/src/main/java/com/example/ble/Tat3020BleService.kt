@@ -15,6 +15,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.Tat3020App
 import com.example.model.BleConnectionState
+import com.example.model.TransportType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,7 +47,8 @@ class Tat3020BleService : Service() {
       return START_NOT_STICKY
     }
 
-    val notification = buildNotification(BleConnectionState.DISCONNECTED, null, null, null)
+    val notification =
+      buildNotification(BleConnectionState.DISCONNECTED, TransportType.NONE, null, null, null)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       startForeground(
         NOTIFICATION_ID,
@@ -60,14 +62,15 @@ class Tat3020BleService : Service() {
     observerJob?.cancel()
     observerJob =
       serviceScope.launch {
-        combine(ble.connectionState, ble.batteryState) { conn, bat -> conn to bat }
-          .collect { (conn, bat) ->
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(
-              NOTIFICATION_ID,
-              buildNotification(conn, bat.leftPercent, bat.rightPercent, bat.casePercent),
-            )
-          }
+        combine(ble.connectionState, ble.activeTransport, ble.batteryState) { conn, tr, bat ->
+          Triple(conn, tr, bat)
+        }.collect { (conn, tr, bat) ->
+          val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+          nm.notify(
+            NOTIFICATION_ID,
+            buildNotification(conn, tr, bat.leftPercent, bat.rightPercent, bat.casePercent),
+          )
+        }
       }
 
     if (ble.connectionState.value == BleConnectionState.DISCONNECTED) {
@@ -92,7 +95,7 @@ class Tat3020BleService : Service() {
             "TAT3020 Link",
             NotificationManager.IMPORTANCE_LOW,
           )
-          .apply { description = "Keeps Philips TAT3020 BLE link active" }
+          .apply { description = "Keeps Philips TAT3020 RCSP link active" }
       val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
       nm.createNotificationChannel(channel)
     }
@@ -100,6 +103,7 @@ class Tat3020BleService : Service() {
 
   private fun buildNotification(
     state: BleConnectionState,
+    transport: TransportType,
     left: Int?,
     right: Int?,
     case: Int?,
@@ -113,7 +117,12 @@ class Tat3020BleService : Service() {
       )
     val stateText =
       when (state) {
-        BleConnectionState.CONNECTED -> "Connected"
+        BleConnectionState.CONNECTED ->
+          when (transport) {
+            TransportType.SPP -> "Connected · SPP"
+            TransportType.BLE -> "Connected · BLE"
+            TransportType.NONE -> "Connected"
+          }
         BleConnectionState.CONNECTING -> "Connecting…"
         BleConnectionState.SCANNING -> "Scanning…"
         BleConnectionState.DISCONNECTED -> "Disconnected"

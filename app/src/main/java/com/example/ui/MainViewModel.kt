@@ -20,6 +20,7 @@ import com.example.model.HexLogEntry
 import com.example.model.RefreshRateOption
 import com.example.model.SavedLocation
 import com.example.model.ThemePreset
+import com.example.model.TransportType
 import com.example.model.UserPreferences
 import com.example.system.PermissionStatusItem
 import com.example.ui.i18n.resolveStrings
@@ -60,6 +61,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
   val connectionState: StateFlow<BleConnectionState> = ble.connectionState
+  val activeTransport: StateFlow<TransportType> = ble.activeTransport
   val batteryState: StateFlow<BatteryState> = ble.batteryState
   val ancMode: StateFlow<AncMode> = ble.ancMode
   val gameMode: StateFlow<Boolean> = ble.gameMode
@@ -207,7 +209,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  // Verified BLE RCSP actions
+  // Verified RCSP actions
   fun setAncMode(mode: AncMode) {
     if (connectionState.value != BleConnectionState.CONNECTED) {
       showToast(currentStrings().notConnectedWarning)
@@ -232,7 +234,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ble.setFindRing(enabled)
   }
 
-  // Unverified saved commands (honestly warn when not set or disconnected)
+  // Unlock case screen (requires custom saved hex if not yet mapped)
   fun unlockCaseScreen() {
     val cmd = preferences.value.savedUnlockCommand
     if (cmd.isBlank()) {
@@ -248,32 +250,101 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun setTouchControls(enabled: Boolean) {
-    val p = preferences.value
-    val cmd = if (enabled) p.savedTouchOnCommand else p.savedTouchOffCommand
-    if (cmd.isBlank()) {
-      showToast(currentStrings().commandNotSet)
-      return
-    }
+  fun setLeftTouch(enabled: Boolean) {
+    val s = currentStrings()
     if (connectionState.value != BleConnectionState.CONNECTED) {
-      showToast(currentStrings().notConnectedWarning)
+      showToast(s.notConnectedWarning)
       return
     }
-    if (ble.sendHexCommand(cmd, "Touch controls -> $enabled")) {
-      viewModelScope.launch { prefsRepo.setTouchControlsEnabled(enabled) }
+    val p = preferences.value
+    val customHex = if (enabled) p.savedLeftTouchOnCmd else p.savedLeftTouchOffCmd
+    val usingCustom = customHex.isNotBlank()
+    val hexToSend =
+      if (usingCustom) customHex
+      else if (enabled) RcspProtocol.DEFAULT_LEFT_TOUCH_ON_HEX
+      else RcspProtocol.DEFAULT_LEFT_TOUCH_OFF_HEX
+
+    val label = "${s.leftTouchLabel} ${if (enabled) s.on else s.off}"
+    val sourceNote = if (usingCustom) "Custom Hex" else "Default RCSP"
+    if (ble.sendHexCommand(hexToSend, "Left Touch -> $enabled [$sourceNote]")) {
+      viewModelScope.launch { prefsRepo.setLeftTouchEnabled(enabled) }
+      val msgTemplate = if (usingCustom) s.msgTouchSentCustom else s.msgTouchSentDefault
+      showToast(String.format(msgTemplate, label))
     } else {
-      showToast(currentStrings().msgInvalidHex)
+      showToast(s.msgInvalidHex)
     }
   }
 
-  fun saveUnverifiedCommands(unlockHex: String, touchOnHex: String, touchOffHex: String) {
-    val inputs = listOf(unlockHex, touchOnHex, touchOffHex).filter { it.isNotBlank() }
+  fun setRightTouch(enabled: Boolean) {
+    val s = currentStrings()
+    if (connectionState.value != BleConnectionState.CONNECTED) {
+      showToast(s.notConnectedWarning)
+      return
+    }
+    val p = preferences.value
+    val customHex = if (enabled) p.savedRightTouchOnCmd else p.savedRightTouchOffCmd
+    val usingCustom = customHex.isNotBlank()
+    val hexToSend =
+      if (usingCustom) customHex
+      else if (enabled) RcspProtocol.DEFAULT_RIGHT_TOUCH_ON_HEX
+      else RcspProtocol.DEFAULT_RIGHT_TOUCH_OFF_HEX
+
+    val label = "${s.rightTouchLabel} ${if (enabled) s.on else s.off}"
+    val sourceNote = if (usingCustom) "Custom Hex" else "Default RCSP"
+    if (ble.sendHexCommand(hexToSend, "Right Touch -> $enabled [$sourceNote]")) {
+      viewModelScope.launch { prefsRepo.setRightTouchEnabled(enabled) }
+      val msgTemplate = if (usingCustom) s.msgTouchSentCustom else s.msgTouchSentDefault
+      showToast(String.format(msgTemplate, label))
+    } else {
+      showToast(s.msgInvalidHex)
+    }
+  }
+
+  fun setTouchControls(enabled: Boolean) {
+    val s = currentStrings()
+    if (connectionState.value != BleConnectionState.CONNECTED) {
+      showToast(s.notConnectedWarning)
+      return
+    }
+    val p = preferences.value
+    val leftHex =
+      (if (enabled) p.savedLeftTouchOnCmd else p.savedLeftTouchOffCmd).ifBlank {
+        if (enabled) RcspProtocol.DEFAULT_LEFT_TOUCH_ON_HEX else RcspProtocol.DEFAULT_LEFT_TOUCH_OFF_HEX
+      }
+    val rightHex =
+      (if (enabled) p.savedRightTouchOnCmd else p.savedRightTouchOffCmd).ifBlank {
+        if (enabled) RcspProtocol.DEFAULT_RIGHT_TOUCH_ON_HEX else RcspProtocol.DEFAULT_RIGHT_TOUCH_OFF_HEX
+      }
+    val usingCustom =
+      if (enabled) p.savedLeftTouchOnCmd.isNotBlank() || p.savedRightTouchOnCmd.isNotBlank()
+      else p.savedLeftTouchOffCmd.isNotBlank() || p.savedRightTouchOffCmd.isNotBlank()
+
+    val okLeft = ble.sendHexCommand(leftHex, "Master Left Touch -> $enabled")
+    val okRight = ble.sendHexCommand(rightHex, "Master Right Touch -> $enabled")
+    if (okLeft && okRight) {
+      viewModelScope.launch { prefsRepo.setTouchControlsEnabled(enabled) }
+      val label = "${s.masterTouchLabel} ${if (enabled) s.on else s.off}"
+      val msgTemplate = if (usingCustom) s.msgTouchSentCustom else s.msgTouchSentDefault
+      showToast(String.format(msgTemplate, label))
+    } else {
+      showToast(s.msgInvalidHex)
+    }
+  }
+
+  fun saveUnverifiedCommands(
+    unlockHex: String,
+    leftOnHex: String,
+    leftOffHex: String,
+    rightOnHex: String,
+    rightOffHex: String,
+  ) {
+    val inputs = listOf(unlockHex, leftOnHex, leftOffHex, rightOnHex, rightOffHex).filter { it.isNotBlank() }
     if (inputs.any { RcspProtocol.hexToBytes(it) == null }) {
       showToast(currentStrings().msgInvalidHex)
       return
     }
     viewModelScope.launch {
-      prefsRepo.setSavedCommands(unlockHex, touchOnHex, touchOffHex)
+      prefsRepo.setSavedCommands(unlockHex, leftOnHex, leftOffHex, rightOnHex, rightOffHex)
       showToast(currentStrings().msgCommandsSaved)
     }
   }
@@ -307,8 +378,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun clearHexLog() = ble.clearHexLog()
 
   fun renameEarbuds(newName: String) {
-    if (!ble.renameEarbuds(newName)) {
+    if (connectionState.value != BleConnectionState.CONNECTED) {
       showToast(currentStrings().notConnectedWarning)
+      return
+    }
+    if (!ble.renameEarbuds(newName)) {
+      showToast(currentStrings().msgRenameRequiresBle)
     }
   }
 
@@ -370,14 +445,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     audio.refreshMicMuteState()
     val bleDiag = ble.diagnostics.value
     val audDiag = audio.diagnostics.value
+    val connected = ble.connectionState.value == BleConnectionState.CONNECTED
+    val isSpp = connected && ble.activeTransport.value == TransportType.SPP
 
     _hardwareReport.value =
       HardwareCheckReport(
         bluetoothOn = ble.isBluetoothEnabled(),
         earbudsPaired = ble.hasPairedTat3020(),
-        bleConnected = ble.connectionState.value == BleConnectionState.CONNECTED,
-        rcspServiceFound = bleDiag.serviceFound,
-        notificationsEnabled = bleDiag.notificationsEnabled,
+        bleConnected = connected,
+        rcspServiceFound = isSpp || bleDiag.serviceFound,
+        notificationsEnabled = isSpp || bleDiag.notificationsEnabled,
         packetsReceived = bleDiag.packetCount > 0,
         batteryParsed = bleDiag.batteryParsed,
         equalizerOk = audDiag.equalizerAvailable,

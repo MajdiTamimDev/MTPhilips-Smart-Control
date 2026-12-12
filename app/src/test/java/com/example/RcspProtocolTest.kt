@@ -25,13 +25,18 @@ class RcspProtocolTest {
         RcspProtocol.CMD_GAME_MODE_OFF,
         RcspProtocol.CMD_RING_ON,
         RcspProtocol.CMD_RING_OFF,
+        RcspProtocol.DEFAULT_LEFT_TOUCH_ON,
+        RcspProtocol.DEFAULT_LEFT_TOUCH_OFF,
+        RcspProtocol.DEFAULT_RIGHT_TOUCH_ON,
+        RcspProtocol.DEFAULT_RIGHT_TOUCH_OFF,
       )
 
     for (cmd in commands) {
       val parsed = RcspProtocol.parseSingleFrame(cmd)
-      assertNotNull("Failed to parse verified command", parsed)
+      assertNotNull("Failed to parse RCSP command", parsed)
       assertEquals(0xC0, parsed!!.flag)
     }
+    assertEquals("00001101-0000-1000-8000-00805f9b34fb", RcspProtocol.SPP_UUID.toString().lowercase())
   }
 
   @Test

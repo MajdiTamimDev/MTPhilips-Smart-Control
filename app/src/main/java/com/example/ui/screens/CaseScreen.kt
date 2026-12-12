@@ -95,6 +95,14 @@ fun CaseScreen(
   audioDiagnostics: AudioDiagnostics,
   savedLocation: SavedLocation?,
   savedUnlockCmdSet: Boolean,
+  leftTouchEnabled: Boolean,
+  rightTouchEnabled: Boolean,
+  masterTouchEnabled: Boolean,
+  hasCustomLeftTouchHex: Boolean,
+  hasCustomRightTouchHex: Boolean,
+  onSetLeftTouch: (Boolean) -> Unit,
+  onSetRightTouch: (Boolean) -> Unit,
+  onSetMasterTouch: (Boolean) -> Unit,
   onUnlockScreen: () -> Unit,
   onVolumeChange: (Int) -> Unit,
   onPrev: () -> Unit,
@@ -166,7 +174,7 @@ fun CaseScreen(
           CaseTile(
             label = strings.tileUnlock,
             icon = Icons.Rounded.LockOpen,
-            highlighted = savedUnlockCmdSet,
+            highlighted = savedUnlockCmdSet || !leftTouchEnabled || !rightTouchEnabled,
             onClick = { activeDialog = CaseDialogType.UNLOCK },
             testTagName = "case_tile_unlock",
             modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -265,28 +273,51 @@ fun CaseScreen(
           when (dialog) {
             CaseDialogType.UNLOCK -> {
               Text(
-                text = strings.tileUnlock,
+                text = strings.touchSectionTitle,
                 color = palette.textPrimary,
                 fontWeight = FontWeight.Bold,
-                fontSize = 18.sp,
+                fontSize = 17.sp,
               )
               if (!isConnected) {
                 Text(
                   text = strings.notConnectedWarning,
                   color = palette.danger,
-                  fontSize = 12.sp,
+                  fontSize = 11.sp,
                   fontWeight = FontWeight.SemiBold,
                 )
               }
+              TouchControlRow(
+                label = strings.leftTouchLabel,
+                sourceTag = if (hasCustomLeftTouchHex) strings.sourceCustomHex else strings.sourceDefaultRcsp,
+                checked = leftTouchEnabled,
+                onCheckedChange = onSetLeftTouch,
+                testTagName = "case_left_touch_switch",
+              )
+              TouchControlRow(
+                label = strings.rightTouchLabel,
+                sourceTag = if (hasCustomRightTouchHex) strings.sourceCustomHex else strings.sourceDefaultRcsp,
+                checked = rightTouchEnabled,
+                onCheckedChange = onSetRightTouch,
+                testTagName = "case_right_touch_switch",
+              )
+              TouchControlRow(
+                label = strings.masterTouchLabel,
+                sourceTag =
+                  if (hasCustomLeftTouchHex || hasCustomRightTouchHex) strings.sourceCustomHex
+                  else strings.sourceDefaultRcsp,
+                checked = masterTouchEnabled,
+                onCheckedChange = onSetMasterTouch,
+                testTagName = "case_master_touch_switch",
+              )
               Text(
-                text = if (savedUnlockCmdSet) "RCSP Ready" else strings.commandNotSetHint,
+                text = if (savedUnlockCmdSet) "Unlock Hex Ready" else strings.commandNotSetHint,
                 color = if (savedUnlockCmdSet) palette.success else palette.warning,
-                fontSize = 13.sp,
+                fontSize = 11.sp,
               )
               Button(
                 onClick = { onUnlockScreen() },
-                modifier = Modifier.fillMaxWidth().testTag("dialog_unlock_send"),
-              ) { Text(strings.tileUnlock) }
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("dialog_unlock_send"),
+              ) { Text(strings.advUnlockCmd.substringBefore(" (")) }
             }
 
             CaseDialogType.VOLUME -> {
@@ -708,5 +739,49 @@ private fun CompactEqualizerContent(
         modifier = Modifier.weight(1f),
       )
     }
+  }
+}
+
+@Composable
+private fun TouchControlRow(
+  label: String,
+  sourceTag: String,
+  checked: Boolean,
+  onCheckedChange: (Boolean) -> Unit,
+  testTagName: String,
+) {
+  val palette = LocalGlossyPalette.current
+  Row(
+    modifier =
+      Modifier.fillMaxWidth()
+        .clip(RoundedCornerShape(12.dp))
+        .background(palette.gaugeTrack)
+        .border(1.dp, palette.rimLight, RoundedCornerShape(12.dp))
+        .padding(horizontal = 10.dp, vertical = 6.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Column(modifier = Modifier.weight(1f)) {
+      Text(
+        text = label,
+        color = palette.textPrimary,
+        fontWeight = FontWeight.Bold,
+        fontSize = 13.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Text(
+        text = sourceTag,
+        color = palette.textSecondary,
+        fontSize = 10.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+    Switch(
+      checked = checked,
+      onCheckedChange = onCheckedChange,
+      modifier = Modifier.testTag(testTagName),
+    )
   }
 }

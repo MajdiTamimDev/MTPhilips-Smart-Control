@@ -21,6 +21,8 @@ object RcspProtocol {
   const val TARGET_NAME_KEYWORD = "TAT3020"
   const val DEFAULT_DEVICE_NAME = "Philips TAT3020"
 
+  val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+
   val SERVICE_GENERIC_ACCESS: UUID = UUID.fromString("00001800-0000-1000-8000-00805f9b34fb")
   val CHAR_DEVICE_NAME: UUID = UUID.fromString("00002a00-0000-1000-8000-00805f9b34fb")
 
@@ -40,6 +42,13 @@ object RcspProtocol {
   const val CMD_RING_ON_HEX = "FEDCBAC0190003010101EF"
   const val CMD_RING_OFF_HEX = "FEDCBAC0190003020000EF"
 
+  // Pre-configured default Jieli RCSP 0x08 touch-key control frames (pending live TAT3020 hardware confirmation;
+  // user-overridable in Advanced RCSP Console).
+  const val DEFAULT_LEFT_TOUCH_ON_HEX = "FEDCBAC008000401030101EF"
+  const val DEFAULT_LEFT_TOUCH_OFF_HEX = "FEDCBAC008000401030001EF"
+  const val DEFAULT_RIGHT_TOUCH_ON_HEX = "FEDCBAC008000401040101EF"
+  const val DEFAULT_RIGHT_TOUCH_OFF_HEX = "FEDCBAC008000401040001EF"
+
   val CMD_STATUS_QUERY: ByteArray = hexToBytes(CMD_STATUS_QUERY_HEX)!!
   val CMD_SYSTEM_INFO: ByteArray = hexToBytes(CMD_SYSTEM_INFO_HEX)!!
   val CMD_ANC_ON: ByteArray = hexToBytes(CMD_ANC_ON_HEX)!!
@@ -49,6 +58,10 @@ object RcspProtocol {
   val CMD_GAME_MODE_OFF: ByteArray = hexToBytes(CMD_GAME_MODE_OFF_HEX)!!
   val CMD_RING_ON: ByteArray = hexToBytes(CMD_RING_ON_HEX)!!
   val CMD_RING_OFF: ByteArray = hexToBytes(CMD_RING_OFF_HEX)!!
+  val DEFAULT_LEFT_TOUCH_ON: ByteArray = hexToBytes(DEFAULT_LEFT_TOUCH_ON_HEX)!!
+  val DEFAULT_LEFT_TOUCH_OFF: ByteArray = hexToBytes(DEFAULT_LEFT_TOUCH_OFF_HEX)!!
+  val DEFAULT_RIGHT_TOUCH_ON: ByteArray = hexToBytes(DEFAULT_RIGHT_TOUCH_ON_HEX)!!
+  val DEFAULT_RIGHT_TOUCH_OFF: ByteArray = hexToBytes(DEFAULT_RIGHT_TOUCH_OFF_HEX)!!
 
   data class RcspFrame(
     val flag: Int,

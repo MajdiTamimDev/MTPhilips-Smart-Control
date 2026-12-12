@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import com.example.model.AncMode
 import com.example.model.BatteryState
 import com.example.model.BleConnectionState
+import com.example.model.TransportType
 import com.example.ui.components.AnimatedAudioVisualizer
 import com.example.ui.components.CarDialGauge
 import com.example.ui.components.GlossyBigButton
@@ -77,6 +78,7 @@ fun CallsScreen(
   strings: AppStrings,
   battery: BatteryState,
   connectionState: BleConnectionState,
+  activeTransport: TransportType,
   deviceName: String,
   isMicMuted: Boolean,
   onReconnect: () -> Unit,
@@ -131,7 +133,7 @@ fun CallsScreen(
       )
     }
 
-    // 2. Earbud Info + BLE Status + Live Clock
+    // 2. Earbud Info + Transport Status + Live Clock
     GlossyCard(
       modifier = Modifier.fillMaxWidth().weight(0.18f),
       onClick = onReconnect,
@@ -167,10 +169,16 @@ fun CallsScreen(
           }
           Spacer(Modifier.height(2.dp))
           Row(verticalAlignment = Alignment.CenterVertically) {
+            val connectedLabel =
+              when (activeTransport) {
+                TransportType.SPP -> strings.statusConnectedSpp
+                TransportType.BLE -> strings.statusConnectedBle
+                TransportType.NONE -> strings.statusConnected
+              }
             val (btIcon, btColor, btText) =
               when (connectionState) {
                 BleConnectionState.CONNECTED ->
-                  Triple(Icons.Rounded.BluetoothConnected, palette.success, strings.statusConnected)
+                  Triple(Icons.Rounded.BluetoothConnected, palette.success, connectedLabel)
                 BleConnectionState.CONNECTING ->
                   Triple(Icons.Rounded.BluetoothSearching, palette.warning, strings.statusConnecting)
                 BleConnectionState.SCANNING ->

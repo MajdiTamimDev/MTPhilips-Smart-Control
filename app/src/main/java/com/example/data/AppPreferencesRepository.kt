@@ -35,7 +35,13 @@ class AppPreferencesRepository(private val context: Context) {
     val SAVED_UNLOCK_CMD = stringPreferencesKey("saved_unlock_cmd")
     val SAVED_TOUCH_ON_CMD = stringPreferencesKey("saved_touch_on_cmd")
     val SAVED_TOUCH_OFF_CMD = stringPreferencesKey("saved_touch_off_cmd")
+    val SAVED_LEFT_TOUCH_ON_CMD = stringPreferencesKey("saved_left_touch_on_cmd")
+    val SAVED_LEFT_TOUCH_OFF_CMD = stringPreferencesKey("saved_left_touch_off_cmd")
+    val SAVED_RIGHT_TOUCH_ON_CMD = stringPreferencesKey("saved_right_touch_on_cmd")
+    val SAVED_RIGHT_TOUCH_OFF_CMD = stringPreferencesKey("saved_right_touch_off_cmd")
     val TOUCH_CONTROLS_ENABLED = booleanPreferencesKey("touch_controls_enabled")
+    val LEFT_TOUCH_ENABLED = booleanPreferencesKey("left_touch_enabled")
+    val RIGHT_TOUCH_ENABLED = booleanPreferencesKey("right_touch_enabled")
     val LAST_LAT = doublePreferencesKey("last_lat")
     val LAST_LON = doublePreferencesKey("last_lon")
     val LAST_LOC_TIME = longPreferencesKey("last_loc_time")
@@ -81,7 +87,13 @@ class AppPreferencesRepository(private val context: Context) {
         savedUnlockCommand = prefs[Keys.SAVED_UNLOCK_CMD] ?: "",
         savedTouchOnCommand = prefs[Keys.SAVED_TOUCH_ON_CMD] ?: "",
         savedTouchOffCommand = prefs[Keys.SAVED_TOUCH_OFF_CMD] ?: "",
+        savedLeftTouchOnCmd = prefs[Keys.SAVED_LEFT_TOUCH_ON_CMD] ?: "",
+        savedLeftTouchOffCmd = prefs[Keys.SAVED_LEFT_TOUCH_OFF_CMD] ?: "",
+        savedRightTouchOnCmd = prefs[Keys.SAVED_RIGHT_TOUCH_ON_CMD] ?: "",
+        savedRightTouchOffCmd = prefs[Keys.SAVED_RIGHT_TOUCH_OFF_CMD] ?: "",
         touchControlsEnabled = prefs[Keys.TOUCH_CONTROLS_ENABLED] ?: true,
+        leftTouchEnabled = prefs[Keys.LEFT_TOUCH_ENABLED] ?: true,
+        rightTouchEnabled = prefs[Keys.RIGHT_TOUCH_ENABLED] ?: true,
         savedLocation = savedLoc,
         volumePercent = (prefs[Keys.VOLUME_PERCENT] ?: 70).coerceIn(0, 150),
         eqPresetIndex = prefs[Keys.EQ_PRESET_INDEX] ?: 0,
@@ -119,16 +131,44 @@ class AppPreferencesRepository(private val context: Context) {
     context.dataStore.edit { it[Keys.LAUNCHER_ICON_ID] = iconId }
   }
 
-  suspend fun setSavedCommands(unlock: String, touchOn: String, touchOff: String) {
+  suspend fun setSavedCommands(
+    unlock: String,
+    leftTouchOn: String,
+    leftTouchOff: String,
+    rightTouchOn: String,
+    rightTouchOff: String,
+  ) {
     context.dataStore.edit {
       it[Keys.SAVED_UNLOCK_CMD] = unlock.trim()
-      it[Keys.SAVED_TOUCH_ON_CMD] = touchOn.trim()
-      it[Keys.SAVED_TOUCH_OFF_CMD] = touchOff.trim()
+      it[Keys.SAVED_LEFT_TOUCH_ON_CMD] = leftTouchOn.trim()
+      it[Keys.SAVED_LEFT_TOUCH_OFF_CMD] = leftTouchOff.trim()
+      it[Keys.SAVED_RIGHT_TOUCH_ON_CMD] = rightTouchOn.trim()
+      it[Keys.SAVED_RIGHT_TOUCH_OFF_CMD] = rightTouchOff.trim()
     }
   }
 
   suspend fun setTouchControlsEnabled(enabled: Boolean) {
-    context.dataStore.edit { it[Keys.TOUCH_CONTROLS_ENABLED] = enabled }
+    context.dataStore.edit {
+      it[Keys.TOUCH_CONTROLS_ENABLED] = enabled
+      it[Keys.LEFT_TOUCH_ENABLED] = enabled
+      it[Keys.RIGHT_TOUCH_ENABLED] = enabled
+    }
+  }
+
+  suspend fun setLeftTouchEnabled(enabled: Boolean) {
+    context.dataStore.edit {
+      it[Keys.LEFT_TOUCH_ENABLED] = enabled
+      val right = it[Keys.RIGHT_TOUCH_ENABLED] ?: true
+      it[Keys.TOUCH_CONTROLS_ENABLED] = enabled || right
+    }
+  }
+
+  suspend fun setRightTouchEnabled(enabled: Boolean) {
+    context.dataStore.edit {
+      it[Keys.RIGHT_TOUCH_ENABLED] = enabled
+      val left = it[Keys.LEFT_TOUCH_ENABLED] ?: true
+      it[Keys.TOUCH_CONTROLS_ENABLED] = enabled || left
+    }
   }
 
   suspend fun saveLocation(location: SavedLocation) {

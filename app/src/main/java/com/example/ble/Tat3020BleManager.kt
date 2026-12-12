@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothSocket
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
@@ -29,6 +30,9 @@ import com.example.model.BleDiagnostics
 import com.example.model.HexDirection
 import com.example.model.HexLogEntry
 import com.example.model.SavedLocation
+import com.example.model.TransportType
+import java.io.IOException
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -46,6 +50,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+/**
+ * Dual-Transport RCSP Engine for Philips TAT3020:
+ * 1. Primary: Classic Bluetooth RFCOMM / SPP (UUID 00001101-...) with channel-1 reflection fallback.
+ *    Avoids BR/EDR + BLE single-radio coexistence disconnects (status=147 / status=19) on One UI.
+ * 2. Secondary: Clean, non-looping BLE GATT (0xAE00 / 0xAE01 / 0xAE02) fallback with zero thrashing.
+ */
 class Tat3020BleManager(
   private val context: Context,
   private val preferencesRepository: AppPreferencesRepository,
@@ -63,30 +73,30 @@ class Tat3020BleManager(
   private data class WriteRequest(val data: ByteArray, val note: String)
 
   private val writeQueue = Channel<WriteRequest>(Channel.UNLIMITED)
-  private val gattLock = Any()
+  private val transportLock = Any()
 
+  @Volatile private var sppSocket: BluetoothSocket? = null
+  @Volatile private var sppOut: OutputStream? = null
   @Volatile private var bluetoothGatt: BluetoothGatt? = null
   @Volatile private var txCharacteristic: BluetoothGattCharacteristic? = null
   @Volatile private var deviceNameCharacteristic: BluetoothGattCharacteristic? = null
   @Volatile private var activeScanner: BluetoothLeScanner? = null
+  @Volatile private var scanBondedAddress: String? = null
+  @Volatile private var userDisconnected = false
 
+  private var connectOrchestratorJob: Job? = null
+  private var sppReaderJob: Job? = null
   private var scanTimeoutJob: Job? = null
-  private var connectJob: Job? = null
   private var connectTimeoutJob: Job? = null
   private var mtuFallbackJob: Job? = null
   private var cccdFallbackJob: Job? = null
   private var pollJob: Job? = null
-  private var reconnectJob: Job? = null
-
-  @Volatile private var userDisconnected = false
-  private var reconnectAttempt = 0
-  private var consecutiveBondedFailures = 0
-  private var lastScannedBleDevice: BluetoothDevice? = null
-  private var lastDevice: BluetoothDevice? = null
-  private var lastAttemptWasBonded = false
 
   private val _connectionState = MutableStateFlow(BleConnectionState.DISCONNECTED)
   val connectionState: StateFlow<BleConnectionState> = _connectionState.asStateFlow()
+
+  private val _activeTransport = MutableStateFlow(TransportType.NONE)
+  val activeTransport: StateFlow<TransportType> = _activeTransport.asStateFlow()
 
   private val _batteryState = MutableStateFlow(BatteryState())
   val batteryState: StateFlow<BatteryState> = _batteryState.asStateFlow()
@@ -116,18 +126,42 @@ class Tat3020BleManager(
   private fun startWriteWorker() {
     scope.launch {
       for (req in writeQueue) {
-        val gatt = bluetoothGatt
-        val tx = txCharacteristic
-        if (
-          gatt != null &&
-            tx != null &&
-            _connectionState.value == BleConnectionState.CONNECTED &&
-            hasConnectPermission()
-        ) {
-          performCharacteristicWrite(gatt, tx, req.data, noResponse = true)
-          appendHexLog(HexDirection.TX, RcspProtocol.bytesToHex(req.data), req.note)
+        if (_connectionState.value == BleConnectionState.CONNECTED) {
+          when (_activeTransport.value) {
+            TransportType.SPP -> {
+              val out = sppOut
+              val sock = sppSocket
+              if (out != null && sock != null && sock.isConnected) {
+                val writeRes =
+                  runCatching {
+                    synchronized(out) {
+                      out.write(req.data)
+                      out.flush()
+                    }
+                  }
+                if (writeRes.isSuccess) {
+                  appendHexLog(HexDirection.TX, RcspProtocol.bytesToHex(req.data), "${req.note} [SPP]")
+                } else {
+                  val err = writeRes.exceptionOrNull()?.message ?: "SPP write failed"
+                  appendHexLog(HexDirection.SYS, "--", err)
+                  handleDisconnection(reason = err)
+                }
+              }
+            }
+
+            TransportType.BLE -> {
+              val gatt = bluetoothGatt
+              val tx = txCharacteristic
+              if (gatt != null && tx != null && hasConnectPermission()) {
+                performCharacteristicWrite(gatt, tx, req.data, noResponse = true)
+                appendHexLog(HexDirection.TX, RcspProtocol.bytesToHex(req.data), "${req.note} [BLE]")
+              }
+            }
+
+            TransportType.NONE -> Unit
+          }
         }
-        delay(120L)
+        delay(90L)
       }
     }
   }
@@ -169,20 +203,16 @@ class Tat3020BleManager(
       val name = runCatching { dev.name }.getOrNull() ?: ""
       name.contains(RcspProtocol.TARGET_NAME_KEYWORD, ignoreCase = true)
     }
+      ?: bonded.firstOrNull { dev ->
+        val name = runCatching { dev.name }.getOrNull() ?: ""
+        name.contains("Philips", ignoreCase = true)
+      }
   }
 
-  @Volatile private var scanBondedAddress: String? = null
-  private var scanPhaseTwoJob: Job? = null
-
   @SuppressLint("MissingPermission")
-  fun connectOrScan(forceScan: Boolean = false, manualTap: Boolean = false) {
-    synchronized(gattLock) {
+  fun connectOrScan(forceScan: Boolean = false, @Suppress("UNUSED_PARAMETER") manualTap: Boolean = false) {
+    synchronized(transportLock) {
       userDisconnected = false
-      reconnectJob?.cancel()
-      reconnectJob = null
-      if (manualTap) {
-        reconnectAttempt = 0
-      }
 
       val adapter = bluetoothAdapter
       if (adapter == null || !adapter.isEnabled) {
@@ -205,40 +235,221 @@ class Tat3020BleManager(
         return
       }
 
-      if (!forceScan) {
-        val scanned = lastScannedBleDevice
-        if (scanned != null) {
-          lastAttemptWasBonded = false
-          appendHexLog(HexDirection.SYS, scanned.address, "Connecting to last scanned BLE address")
-          connectToDevice(scanned)
-          return
-        }
+      stopScanInternal()
+      closeSppInternal()
+      closeGattInternal()
+      reassembler.clear()
 
-        val bonded = findBondedTat3020()
-        if (bonded != null && consecutiveBondedFailures < 1) {
-          val name = runCatching { bonded.name }.getOrNull()
-          if (!name.isNullOrBlank()) _deviceName.value = name
-          lastAttemptWasBonded = true
-          appendHexLog(HexDirection.SYS, bonded.address, "Connecting to bonded device (TRANSPORT_LE)")
-          connectToDevice(bonded)
-          return
-        }
+      _connectionState.value = BleConnectionState.CONNECTING
+      _activeTransport.value = TransportType.NONE
+
+      val bonded = findBondedTat3020()
+      if (bonded != null) {
+        val bondedName = runCatching { bonded.name }.getOrNull()
+        if (!bondedName.isNullOrBlank()) _deviceName.value = bondedName
       }
 
-      startLeScan(adapter)
+      connectOrchestratorJob?.cancel()
+      connectOrchestratorJob =
+        scope.launch {
+          if (!forceScan && bonded != null) {
+            appendHexLog(
+              HexDirection.SYS,
+              bonded.address,
+              "Primary transport: trying Classic RFCOMM/SPP",
+            )
+            val sppOk = tryConnectSpp(adapter, bonded)
+            if (sppOk) return@launch
+
+            if (userDisconnected) return@launch
+            appendHexLog(
+              HexDirection.SYS,
+              bonded.address,
+              "SPP unavailable -> falling back once to clean BLE GATT",
+            )
+          }
+
+          // Secondary transport: check already-connected GATT profile devices first
+          val connectedGattDev = findAlreadyConnectedGattDevice(bonded?.address)
+          if (connectedGattDev != null) {
+            appendHexLog(
+              HexDirection.SYS,
+              connectedGattDev.address,
+              "Found active GATT profile device -> opening clean LE link",
+            )
+            openSingleBleGatt(connectedGattDev)
+            return@launch
+          }
+
+          if (!forceScan && bonded != null) {
+            openSingleBleGatt(bonded)
+          } else {
+            startSingleBleScan(adapter, bonded?.address)
+          }
+        }
     }
   }
 
   @SuppressLint("MissingPermission")
-  private fun startLeScan(adapter: BluetoothAdapter) {
+  private suspend fun tryConnectSpp(adapter: BluetoothAdapter, device: BluetoothDevice): Boolean {
+    if (!hasConnectPermission() || userDisconnected) return false
+    // Required before RFCOMM connect: cancel any ongoing discovery, never startDiscovery()
+    runCatching { adapter.cancelDiscovery() }
+    delay(100L)
+
+    _diagnostics.update {
+      BleDiagnostics(
+        activeTransport = TransportType.NONE,
+        serviceFound = false,
+        notificationsEnabled = false,
+        packetCount = it.packetCount,
+        batteryParsed = it.batteryParsed,
+        ancResponseSeen = it.ancResponseSeen,
+        mtu = 512,
+        deviceAddress = device.address,
+        lastError = null,
+      )
+    }
+
+    var socket: BluetoothSocket? = null
+    var lastErr: String? = null
+
+    // Attempt 1: Standard SPP UUID RFCOMM socket
+    try {
+      socket = device.createRfcommSocketToServiceRecord(RcspProtocol.SPP_UUID)
+      socket.connect()
+    } catch (e: IOException) {
+      lastErr = e.message ?: "SPP UUID connect failed"
+      runCatching { socket?.close() }
+      socket = null
+    } catch (e: Exception) {
+      lastErr = e.message ?: "SPP UUID error"
+      runCatching { socket?.close() }
+      socket = null
+    }
+
+    // Attempt 2: Reflection fallback to RFCOMM channel 1 for Samsung One UI SDP quirks
+    if (socket == null && !userDisconnected) {
+      appendHexLog(HexDirection.SYS, device.address, "SPP UUID failed ($lastErr) -> trying channel 1 fallback")
+      try {
+        val method =
+          device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
+        val fallback = method.invoke(device, 1) as? BluetoothSocket
+        if (fallback != null) {
+          fallback.connect()
+          socket = fallback
+        }
+      } catch (e: Exception) {
+        lastErr = e.cause?.message ?: e.message ?: "RFCOMM ch1 failed"
+        runCatching { socket?.close() }
+        socket = null
+      }
+    }
+
+    val connectedSocket = socket
+    if (connectedSocket == null || !connectedSocket.isConnected || userDisconnected) {
+      runCatching { connectedSocket?.close() }
+      _diagnostics.update { it.copy(lastError = lastErr) }
+      return false
+    }
+
+    val outStream =
+      runCatching { connectedSocket.outputStream }.getOrNull()
+    val inStream =
+      runCatching { connectedSocket.inputStream }.getOrNull()
+    if (outStream == null || inStream == null) {
+      runCatching { connectedSocket.close() }
+      return false
+    }
+
+    synchronized(transportLock) {
+      if (userDisconnected) {
+        runCatching { connectedSocket.close() }
+        return false
+      }
+      sppSocket = connectedSocket
+      sppOut = outStream
+      _activeTransport.value = TransportType.SPP
+      _connectionState.value = BleConnectionState.CONNECTED
+      _diagnostics.update {
+        it.copy(
+          activeTransport = TransportType.SPP,
+          serviceFound = true,
+          notificationsEnabled = true,
+          mtu = 512,
+          deviceAddress = device.address,
+          lastError = null,
+        )
+      }
+    }
+
+    appendHexLog(HexDirection.SYS, device.address, "Connected via Classic SPP RFCOMM")
+    saveLastKnownLocationSnapshot()
+
+    startSppReaderLoop(connectedSocket, inStream)
+    delay(150L)
+    if (_connectionState.value == BleConnectionState.CONNECTED && _activeTransport.value == TransportType.SPP) {
+      enqueueCommand(RcspProtocol.CMD_STATUS_QUERY, "Initial status query")
+      enqueueCommand(RcspProtocol.CMD_SYSTEM_INFO, "Initial system info")
+      startPeriodicPolling()
+    }
+    return true
+  }
+
+  private fun startSppReaderLoop(socket: BluetoothSocket, inStream: java.io.InputStream) {
+    sppReaderJob?.cancel()
+    sppReaderJob =
+      scope.launch {
+        val buffer = ByteArray(1024)
+        try {
+          while (isActive && !userDisconnected && socket === sppSocket && socket.isConnected) {
+            val bytesRead = inStream.read(buffer)
+            if (bytesRead <= 0) {
+              break
+            }
+            val chunk = buffer.copyOf(bytesRead)
+            handleIncomingBytes(chunk, sourceTag = "SPP")
+          }
+        } catch (e: IOException) {
+          if (!userDisconnected && socket === sppSocket) {
+            appendHexLog(HexDirection.SYS, "--", "SPP read ended: ${e.message ?: "closed"}")
+          }
+        } finally {
+          if (!userDisconnected && socket === sppSocket && _activeTransport.value == TransportType.SPP) {
+            handleDisconnection(reason = "SPP connection closed")
+          }
+        }
+      }
+  }
+
+  @SuppressLint("MissingPermission")
+  private fun findAlreadyConnectedGattDevice(bondedAddress: String?): BluetoothDevice? {
+    if (!hasConnectPermission()) return null
+    val gattDevices = runCatching { bluetoothManager?.getConnectedDevices(BluetoothProfile.GATT) }.getOrNull()
+      ?: return null
+    return gattDevices.firstOrNull { dev ->
+      val name = runCatching { dev.name }.getOrNull() ?: ""
+      val matchAddr = bondedAddress != null && dev.address.equals(bondedAddress, ignoreCase = true)
+      val matchName =
+        name.contains(RcspProtocol.TARGET_NAME_KEYWORD, ignoreCase = true) ||
+          name.contains("Philips", ignoreCase = true)
+      matchAddr || matchName
+    }
+  }
+
+  @SuppressLint("MissingPermission")
+  private fun startSingleBleScan(adapter: BluetoothAdapter, bondedAddress: String?) {
     if (!hasScanPermission()) {
+      _connectionState.value = BleConnectionState.DISCONNECTED
+      _activeTransport.value = TransportType.NONE
       _diagnostics.update { it.copy(lastError = "Missing BLUETOOTH_SCAN permission") }
       appendHexLog(HexDirection.SYS, "--", "Missing BLUETOOTH_SCAN permission")
       return
     }
-
     val scanner = adapter.bluetoothLeScanner
     if (scanner == null) {
+      _connectionState.value = BleConnectionState.DISCONNECTED
+      _activeTransport.value = TransportType.NONE
       _diagnostics.update { it.copy(lastError = "BLE Scanner unavailable") }
       return
     }
@@ -246,13 +457,14 @@ class Tat3020BleManager(
     stopScanInternal()
     closeGattInternal()
     activeScanner = scanner
-    scanBondedAddress = findBondedTat3020()?.address
+    scanBondedAddress = bondedAddress
     _connectionState.value = BleConnectionState.SCANNING
+    _activeTransport.value = TransportType.NONE
     _diagnostics.update { it.copy(lastError = null) }
     appendHexLog(
       HexDirection.SYS,
-      scanBondedAddress ?: "0x05D6",
-      "BLE scan (15s LOW_LATENCY) for 0x05D6 / TAT3020 / Philips",
+      bondedAddress ?: "0x05D6",
+      "Clean BLE scan (10s LOW_LATENCY) for TAT3020",
     )
 
     val filters = mutableListOf(
@@ -261,7 +473,7 @@ class Tat3020BleManager(
         .build(),
       ScanFilter.Builder().setDeviceName(RcspProtocol.DEFAULT_DEVICE_NAME).build(),
     )
-    scanBondedAddress?.let { addr ->
+    bondedAddress?.let { addr ->
       filters.add(ScanFilter.Builder().setDeviceAddress(addr).build())
     }
     val settings =
@@ -272,34 +484,19 @@ class Tat3020BleManager(
         activeScanner = null
         _connectionState.value = BleConnectionState.DISCONNECTED
         _diagnostics.update { it.copy(lastError = err.message) }
-        appendHexLog(HexDirection.SYS, "--", "Scan start failed: ${err.message}")
+        appendHexLog(HexDirection.SYS, "--", "BLE scan start failed: ${err.message}")
         return
-      }
-
-    // Phase 2 at 7s: widen to unfiltered LOW_LATENCY matching in callback if hardware filters missed
-    scanPhaseTwoJob =
-      scope.launch {
-        delay(7_000L)
-        if (_connectionState.value == BleConnectionState.SCANNING && hasScanPermission()) {
-          runCatching { scanner.stopScan(scanCallback) }
-          delay(120L)
-          if (_connectionState.value == BleConnectionState.SCANNING && hasScanPermission()) {
-            appendHexLog(HexDirection.SYS, "SCAN", "Widening BLE scan (unfiltered match)")
-            runCatching { scanner.startScan(null, settings, scanCallback) }
-          }
-        }
       }
 
     scanTimeoutJob =
       scope.launch {
-        delay(15_000L)
+        delay(10_000L)
         if (_connectionState.value == BleConnectionState.SCANNING) {
           stopScanInternal()
           _connectionState.value = BleConnectionState.DISCONNECTED
-          // Allow alternating back to bonded device on future manual/backoff attempt
-          consecutiveBondedFailures = 0
-          appendHexLog(HexDirection.SYS, "--", "Scan timeout (15s), device not found")
-          scheduleReconnect(preferScan = false)
+          _activeTransport.value = TransportType.NONE
+          _diagnostics.update { it.copy(lastError = "BLE scan timeout (10s)") }
+          appendHexLog(HexDirection.SYS, "--", "BLE scan timeout (10s) -> waiting for tap")
         }
       }
   }
@@ -324,26 +521,22 @@ class Tat3020BleManager(
         if (hasManufacturer || matchesBondedAddr || matchesName) {
           stopScanInternal()
           if (name.isNotBlank()) _deviceName.value = name
-          lastScannedBleDevice = dev
-          lastAttemptWasBonded = false
-          consecutiveBondedFailures = 0
-          appendHexLog(HexDirection.SYS, dev.address, "Found BLE ad ($name), connecting")
-          connectToDevice(dev)
+          appendHexLog(HexDirection.SYS, dev.address, "BLE found ($name) -> opening single LE GATT")
+          scope.launch { openSingleBleGatt(dev) }
         }
       }
 
       override fun onScanFailed(errorCode: Int) {
         stopScanInternal()
         _connectionState.value = BleConnectionState.DISCONNECTED
-        _diagnostics.update { it.copy(lastError = "Scan failed ($errorCode)") }
-        appendHexLog(HexDirection.SYS, "--", "Scan failed code=$errorCode")
+        _activeTransport.value = TransportType.NONE
+        _diagnostics.update { it.copy(lastError = "BLE scan failed ($errorCode)") }
+        appendHexLog(HexDirection.SYS, "--", "BLE scan failed code=$errorCode")
       }
     }
 
   @SuppressLint("MissingPermission")
   private fun stopScanInternal() {
-    scanPhaseTwoJob?.cancel()
-    scanPhaseTwoJob = null
     scanTimeoutJob?.cancel()
     scanTimeoutJob = null
     val scanner = activeScanner
@@ -354,17 +547,17 @@ class Tat3020BleManager(
   }
 
   @SuppressLint("MissingPermission")
-  private fun connectToDevice(device: BluetoothDevice) {
-    if (!hasConnectPermission()) return
-    connectJob?.cancel()
+  private suspend fun openSingleBleGatt(device: BluetoothDevice) {
+    if (!hasConnectPermission() || userDisconnected) return
     connectTimeoutJob?.cancel()
     closeGattInternal()
-
-    lastDevice = device
     reassembler.clear()
+
     _connectionState.value = BleConnectionState.CONNECTING
+    _activeTransport.value = TransportType.NONE
     _diagnostics.update {
       BleDiagnostics(
+        activeTransport = TransportType.NONE,
         serviceFound = false,
         notificationsEnabled = false,
         packetCount = it.packetCount,
@@ -376,40 +569,33 @@ class Tat3020BleManager(
       )
     }
 
-    // Pace GATT open after closing any prior instance so One UI frees the client slot cleanly
-    connectJob =
+    delay(350L)
+    if (userDisconnected || _connectionState.value != BleConnectionState.CONNECTING) return
+    if (!hasConnectPermission()) return
+
+    connectTimeoutJob =
       scope.launch {
-        delay(450L)
-        if (userDisconnected || _connectionState.value != BleConnectionState.CONNECTING) {
-          return@launch
-        }
-        if (!hasConnectPermission()) return@launch
-
-        connectTimeoutJob?.cancel()
-        connectTimeoutJob =
-          scope.launch {
-            delay(12_000L)
-            if (_connectionState.value == BleConnectionState.CONNECTING) {
-              appendHexLog(HexDirection.SYS, device.address, "Connect timeout (12s)")
-              handleDisconnection(bluetoothGatt, "Connect timeout", likelyAddressMismatch = true)
-            }
-          }
-
-        val gatt =
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
-          } else {
-            device.connectGatt(context, false, gattCallback)
-          }
-
-        synchronized(gattLock) {
-          if (gatt == null) {
-            handleDisconnection(null, "connectGatt returned null", likelyAddressMismatch = true)
-          } else {
-            bluetoothGatt = gatt
-          }
+        delay(10_000L)
+        if (_connectionState.value == BleConnectionState.CONNECTING) {
+          appendHexLog(HexDirection.SYS, device.address, "BLE GATT connect timeout (10s) -> stopped")
+          handleDisconnection(sourceGatt = bluetoothGatt, reason = "BLE connect timeout")
         }
       }
+
+    val gatt =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+      } else {
+        device.connectGatt(context, false, gattCallback)
+      }
+
+    synchronized(transportLock) {
+      if (gatt == null) {
+        handleDisconnection(sourceGatt = null, reason = "connectGatt returned null")
+      } else {
+        bluetoothGatt = gatt
+      }
+    }
   }
 
   private val gattCallback =
@@ -417,33 +603,31 @@ class Tat3020BleManager(
       @SuppressLint("MissingPermission")
       override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
         if (gatt !== bluetoothGatt) {
-          // Ignore stale callbacks from previously closed GATT handles
+          runCatching { gatt.disconnect() }
           runCatching { gatt.close() }
           return
         }
 
         if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
           connectTimeoutJob?.cancel()
-          reconnectAttempt = 0
-          consecutiveBondedFailures = 0
+          _activeTransport.value = TransportType.BLE
           _connectionState.value = BleConnectionState.CONNECTED
-          appendHexLog(HexDirection.SYS, gatt.device.address, "GATT connected -> pacing MTU 517")
+          _diagnostics.update { it.copy(activeTransport = TransportType.BLE, lastError = null) }
+          appendHexLog(HexDirection.SYS, gatt.device.address, "BLE GATT connected -> MTU 517")
           saveLastKnownLocationSnapshot()
 
           mtuFallbackJob?.cancel()
           scope.launch {
-            delay(300L)
+            delay(250L)
             if (gatt !== bluetoothGatt || !hasConnectPermission()) return@launch
             val mtuRequested = runCatching { gatt.requestMtu(517) }.getOrDefault(false)
             if (!mtuRequested) {
-              appendHexLog(HexDirection.SYS, "--", "requestMtu returned false -> discoverServices()")
               gatt.discoverServices()
             } else {
               mtuFallbackJob =
                 scope.launch {
                   delay(3_000L)
                   if (gatt === bluetoothGatt && _diagnostics.value.mtu == 23 && hasConnectPermission()) {
-                    appendHexLog(HexDirection.SYS, "--", "MTU callback timeout -> discoverServices()")
                     gatt.discoverServices()
                   }
                 }
@@ -452,11 +636,10 @@ class Tat3020BleManager(
         } else if (newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
           connectTimeoutJob?.cancel()
           saveLastKnownLocationSnapshot()
-          val mismatch = status == 147 || status == 133 || status == 8 || status == 19
+          // Clean close once with zero thrashing loops
           handleDisconnection(
-            gatt,
-            "Disconnected (status=$status, state=$newState)",
-            likelyAddressMismatch = mismatch,
+            sourceGatt = gatt,
+            reason = "BLE disconnected (status=$status, state=$newState) · tap to retry",
           )
         }
       }
@@ -466,7 +649,7 @@ class Tat3020BleManager(
         if (gatt !== bluetoothGatt) return
         mtuFallbackJob?.cancel()
         _diagnostics.update { it.copy(mtu = mtu) }
-        appendHexLog(HexDirection.SYS, "$mtu", "MTU=$mtu (status=$status) -> discoverServices()")
+        appendHexLog(HexDirection.SYS, "$mtu", "BLE MTU=$mtu (status=$status)")
         scope.launch {
           delay(150L)
           if (gatt === bluetoothGatt && hasConnectPermission()) {
@@ -480,7 +663,6 @@ class Tat3020BleManager(
         if (gatt !== bluetoothGatt) return
         if (status != BluetoothGatt.GATT_SUCCESS) {
           _diagnostics.update { it.copy(lastError = "Service discovery failed ($status)") }
-          appendHexLog(HexDirection.SYS, "--", "Service discovery failed status=$status")
           return
         }
 
@@ -497,7 +679,7 @@ class Tat3020BleManager(
 
         if (!serviceOk || rx == null) {
           _diagnostics.update { it.copy(lastError = "RCSP service 0xAE00 not found") }
-          appendHexLog(HexDirection.SYS, "--", "Control service 0xAE00/0xAE01/0xAE02 missing")
+          appendHexLog(HexDirection.SYS, "--", "Control service 0xAE00 missing")
           return
         }
 
@@ -510,14 +692,13 @@ class Tat3020BleManager(
             cccdFallbackJob?.cancel()
             cccdFallbackJob =
               scope.launch {
-                delay(3_000L)
+                delay(2_500L)
                 if (gatt === bluetoothGatt && !_diagnostics.value.notificationsEnabled) {
-                  appendHexLog(HexDirection.SYS, "0x2902", "CCCD callback timeout; proceeding")
-                  onNotificationsReady(gatt)
+                  onBleNotificationsReady(gatt)
                 }
               }
           } else {
-            onNotificationsReady(gatt)
+            onBleNotificationsReady(gatt)
           }
         }
       }
@@ -535,10 +716,10 @@ class Tat3020BleManager(
           appendHexLog(
             HexDirection.SYS,
             "0x2902",
-            if (ok) "Notifications enabled" else "CCCD write failed ($status)",
+            if (ok) "BLE Notifications enabled" else "CCCD write failed ($status)",
           )
           if (ok) {
-            onNotificationsReady(gatt)
+            onBleNotificationsReady(gatt)
           }
         }
       }
@@ -571,7 +752,7 @@ class Tat3020BleManager(
       ) {
         if (gatt !== bluetoothGatt) return
         @Suppress("DEPRECATION")
-        handleCharacteristicNotify(characteristic.value ?: byteArrayOf())
+        handleIncomingBytes(characteristic.value ?: byteArrayOf(), sourceTag = "BLE")
       }
 
       override fun onCharacteristicChanged(
@@ -580,7 +761,7 @@ class Tat3020BleManager(
         value: ByteArray,
       ) {
         if (gatt !== bluetoothGatt) return
-        handleCharacteristicNotify(value)
+        handleIncomingBytes(value, sourceTag = "BLE")
       }
     }
 
@@ -597,10 +778,10 @@ class Tat3020BleManager(
     }
   }
 
-  private fun handleCharacteristicNotify(chunk: ByteArray) {
+  private fun handleIncomingBytes(chunk: ByteArray, sourceTag: String) {
     if (chunk.isEmpty()) return
     val rawHex = RcspProtocol.bytesToHex(chunk)
-    appendHexLog(HexDirection.RX, rawHex, "Notify ${chunk.size}B")
+    appendHexLog(HexDirection.RX, rawHex, "$sourceTag ${chunk.size}B")
 
     val frames = reassembler.appendAndExtract(chunk)
     for (frame in frames) {
@@ -609,7 +790,7 @@ class Tat3020BleManager(
         appendHexLog(
           HexDirection.RX,
           frameHex,
-          String.format(Locale.US, "Frame op=0x%02X len=%d", frame.opcode, frame.payload.size),
+          String.format(Locale.US, "$sourceTag Frame op=0x%02X len=%d", frame.opcode, frame.payload.size),
         )
       }
       _diagnostics.update { it.copy(packetCount = it.packetCount + 1) }
@@ -628,7 +809,7 @@ class Tat3020BleManager(
   }
 
   @SuppressLint("MissingPermission")
-  private fun onNotificationsReady(gatt: BluetoothGatt) {
+  private fun onBleNotificationsReady(gatt: BluetoothGatt) {
     scope.launch {
       delay(150L)
       if (gatt !== bluetoothGatt || _connectionState.value != BleConnectionState.CONNECTED) {
@@ -659,89 +840,75 @@ class Tat3020BleManager(
   }
 
   private fun handleDisconnection(
-    sourceGatt: BluetoothGatt?,
+    sourceGatt: BluetoothGatt? = null,
     reason: String,
-    likelyAddressMismatch: Boolean = false,
   ) {
-    synchronized(gattLock) {
+    synchronized(transportLock) {
       if (sourceGatt != null && bluetoothGatt != null && sourceGatt !== bluetoothGatt) {
         return
       }
       pollJob?.cancel()
-      connectJob?.cancel()
       connectTimeoutJob?.cancel()
       mtuFallbackJob?.cancel()
       cccdFallbackJob?.cancel()
+      sppReaderJob?.cancel()
+      closeSppInternal()
       closeGattInternal()
 
       _connectionState.value = BleConnectionState.DISCONNECTED
+      _activeTransport.value = TransportType.NONE
       _ancMode.value = AncMode.UNKNOWN
       _gameMode.value = false
       _ringState.value = false
       _batteryState.value = BatteryState()
       _diagnostics.update {
-        it.copy(serviceFound = false, notificationsEnabled = false, lastError = reason)
-      }
-
-      if (likelyAddressMismatch && lastAttemptWasBonded) {
-        consecutiveBondedFailures++
-        lastScannedBleDevice = null
-        appendHexLog(
-          HexDirection.SYS,
-          "--",
-          "$reason -> switching to BLE scan fallback",
+        it.copy(
+          activeTransport = TransportType.NONE,
+          serviceFound = false,
+          notificationsEnabled = false,
+          lastError = reason,
         )
-      } else {
-        if (likelyAddressMismatch) {
-          lastScannedBleDevice = null
-        }
-        appendHexLog(HexDirection.SYS, "--", reason)
       }
-
-      if (!userDisconnected) {
-        scheduleReconnect(preferScan = likelyAddressMismatch)
-      }
+      appendHexLog(HexDirection.SYS, "--", reason)
     }
   }
 
-  private fun scheduleReconnect(preferScan: Boolean = false) {
-    if (userDisconnected || !isBluetoothEnabled() || !hasConnectPermission()) return
-    reconnectJob?.cancel()
-    val delays = longArrayOf(1_500L, 3_000L, 5_000L, 10_000L, 15_000L)
-    val delayMs = delays[reconnectAttempt.coerceAtMost(delays.lastIndex)]
-    reconnectAttempt++
-    reconnectJob =
-      scope.launch {
-        delay(delayMs)
-        if (!userDisconnected && _connectionState.value == BleConnectionState.DISCONNECTED) {
-          if (preferScan || consecutiveBondedFailures > 0) {
-            connectOrScan(forceScan = true)
-          } else {
-            connectOrScan(forceScan = false)
-          }
-        }
-      }
-  }
-
   fun disconnect() {
-    synchronized(gattLock) {
+    synchronized(transportLock) {
       userDisconnected = true
-      reconnectJob?.cancel()
+      connectOrchestratorJob?.cancel()
       pollJob?.cancel()
-      connectJob?.cancel()
       connectTimeoutJob?.cancel()
       mtuFallbackJob?.cancel()
       cccdFallbackJob?.cancel()
+      sppReaderJob?.cancel()
       stopScanInternal()
+      closeSppInternal()
       closeGattInternal()
       _connectionState.value = BleConnectionState.DISCONNECTED
+      _activeTransport.value = TransportType.NONE
       _ancMode.value = AncMode.UNKNOWN
       _gameMode.value = false
       _ringState.value = false
       _batteryState.value = BatteryState()
-      _diagnostics.update { it.copy(serviceFound = false, notificationsEnabled = false) }
+      _diagnostics.update {
+        it.copy(
+          activeTransport = TransportType.NONE,
+          serviceFound = false,
+          notificationsEnabled = false,
+        )
+      }
       appendHexLog(HexDirection.SYS, "--", "User disconnected")
     }
+  }
+
+  private fun closeSppInternal() {
+    val out = sppOut
+    val sock = sppSocket
+    sppOut = null
+    sppSocket = null
+    if (out != null) runCatching { out.close() }
+    if (sock != null) runCatching { sock.close() }
   }
 
   @SuppressLint("MissingPermission")
@@ -796,7 +963,7 @@ class Tat3020BleManager(
   }
 
   fun enqueueCommand(data: ByteArray, note: String): Boolean {
-    if (_connectionState.value != BleConnectionState.CONNECTED) {
+    if (_connectionState.value != BleConnectionState.CONNECTED || _activeTransport.value == TransportType.NONE) {
       appendHexLog(HexDirection.SYS, RcspProtocol.bytesToHex(data), "Not connected: $note")
       return false
     }
@@ -806,7 +973,7 @@ class Tat3020BleManager(
 
   fun setAncMode(mode: AncMode): Boolean {
     if (_connectionState.value != BleConnectionState.CONNECTED) {
-      appendHexLog(HexDirection.SYS, "--", "ANC ${mode.name} ignored (BLE disconnected)")
+      appendHexLog(HexDirection.SYS, "--", "ANC ${mode.name} ignored (disconnected)")
       return false
     }
     val cmd =
@@ -822,7 +989,7 @@ class Tat3020BleManager(
 
   fun setGameMode(enabled: Boolean): Boolean {
     if (_connectionState.value != BleConnectionState.CONNECTED) {
-      appendHexLog(HexDirection.SYS, "--", "Game mode ignored (BLE disconnected)")
+      appendHexLog(HexDirection.SYS, "--", "Game mode ignored (disconnected)")
       return false
     }
     _gameMode.value = enabled
@@ -834,7 +1001,7 @@ class Tat3020BleManager(
 
   fun setFindRing(enabled: Boolean): Boolean {
     if (_connectionState.value != BleConnectionState.CONNECTED) {
-      appendHexLog(HexDirection.SYS, "--", "Find ring ignored (BLE disconnected)")
+      appendHexLog(HexDirection.SYS, "--", "Find ring ignored (disconnected)")
       return false
     }
     _ringState.value = enabled
@@ -842,10 +1009,6 @@ class Tat3020BleManager(
       if (enabled) RcspProtocol.CMD_RING_ON else RcspProtocol.CMD_RING_OFF,
       "Find ring -> $enabled",
     )
-  }
-
-  fun queryStatus() {
-    enqueueCommand(RcspProtocol.CMD_STATUS_QUERY, "Manual status query")
   }
 
   fun queryNow() {
@@ -863,9 +1026,12 @@ class Tat3020BleManager(
     val trimmed = newName.trim()
     if (trimmed.isEmpty()) return false
     if (_connectionState.value != BleConnectionState.CONNECTED) return false
-    val gatt = bluetoothGatt ?: return false
-    val nameChar = deviceNameCharacteristic ?: return false
-    if (!hasConnectPermission()) return false
+    val gatt = bluetoothGatt
+    val nameChar = deviceNameCharacteristic
+    if (gatt == null || nameChar == null || !hasConnectPermission()) {
+      appendHexLog(HexDirection.SYS, trimmed, "Rename 0x2A00 requires active BLE GATT handle")
+      return false
+    }
     performCharacteristicWrite(gatt, nameChar, trimmed.toByteArray(Charsets.UTF_8), noResponse = false)
     _deviceName.value = trimmed
     appendHexLog(HexDirection.TX, trimmed, "Renamed 0x2A00")

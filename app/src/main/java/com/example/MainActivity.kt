@@ -139,6 +139,7 @@ private fun MainAppRoot(
 
   val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
   val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
+  val activeTransport by viewModel.activeTransport.collectAsStateWithLifecycle()
   val battery by viewModel.batteryState.collectAsStateWithLifecycle()
   val ancMode by viewModel.ancMode.collectAsStateWithLifecycle()
   val gameMode by viewModel.gameMode.collectAsStateWithLifecycle()
@@ -180,6 +181,8 @@ private fun MainAppRoot(
           onSetDisplayMode = viewModel::setDisplayMode,
           onSetRefreshRate = viewModel::setRefreshRate,
           onToggleTouchControls = viewModel::setTouchControls,
+          onToggleLeftTouch = viewModel::setLeftTouch,
+          onToggleRightTouch = viewModel::setRightTouch,
           onSetThemePreset = viewModel::setThemePreset,
           onSetCustomRgb = viewModel::setCustomRgb,
           onSetLauncherIcon = viewModel::setLauncherIcon,
@@ -198,7 +201,7 @@ private fun MainAppRoot(
       }
 
       OverlayRoute.HARDWARE_CHECK -> {
-        LaunchedEffect(connectionState, bleDiag) {
+        LaunchedEffect(connectionState, activeTransport, bleDiag) {
           viewModel.refreshHardwareCheck()
         }
         HardwareCheckScreen(
@@ -309,6 +312,7 @@ private fun MainAppRoot(
                   strings = strings,
                   battery = battery,
                   connectionState = connectionState,
+                  activeTransport = activeTransport,
                   deviceName = deviceName,
                   isMicMuted = isMicMuted,
                   onReconnect = viewModel::reconnectBle,
@@ -349,6 +353,16 @@ private fun MainAppRoot(
                   audioDiagnostics = audioDiag,
                   savedLocation = prefs.savedLocation,
                   savedUnlockCmdSet = prefs.savedUnlockCommand.isNotBlank(),
+                  leftTouchEnabled = prefs.leftTouchEnabled,
+                  rightTouchEnabled = prefs.rightTouchEnabled,
+                  masterTouchEnabled = prefs.touchControlsEnabled,
+                  hasCustomLeftTouchHex =
+                    prefs.savedLeftTouchOnCmd.isNotBlank() || prefs.savedLeftTouchOffCmd.isNotBlank(),
+                  hasCustomRightTouchHex =
+                    prefs.savedRightTouchOnCmd.isNotBlank() || prefs.savedRightTouchOffCmd.isNotBlank(),
+                  onSetLeftTouch = viewModel::setLeftTouch,
+                  onSetRightTouch = viewModel::setRightTouch,
+                  onSetMasterTouch = viewModel::setTouchControls,
                   onUnlockScreen = viewModel::unlockCaseScreen,
                   onVolumeChange = viewModel::setVolumePercent,
                   onPrev = viewModel::sendPrevTrack,

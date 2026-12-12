@@ -84,6 +84,8 @@ fun SettingsScreen(
   onSetDisplayMode: (DisplayMode) -> Unit,
   onSetRefreshRate: (RefreshRateOption) -> Unit,
   onToggleTouchControls: (Boolean) -> Unit,
+  onToggleLeftTouch: (Boolean) -> Unit,
+  onToggleRightTouch: (Boolean) -> Unit,
   onSetThemePreset: (ThemePreset) -> Unit,
   onSetCustomRgb: (Int, Int, Int) -> Unit,
   onSetLauncherIcon: (ThemePreset) -> Unit,
@@ -106,7 +108,7 @@ fun SettingsScreen(
     SettingsTopHeader(title = strings.settingsTitle, onBack = onBack)
 
     // 1. Language, Display Mode, Refresh Rate
-    GlossyCard(modifier = Modifier.fillMaxWidth().weight(0.32f)) {
+    GlossyCard(modifier = Modifier.fillMaxWidth().weight(0.30f)) {
       Column(
         modifier = Modifier.fillMaxSize().padding(10.dp),
         verticalArrangement = Arrangement.SpaceEvenly,
@@ -159,8 +161,8 @@ fun SettingsScreen(
       }
     }
 
-    // 2. Touch Controls + 8 Themes + Custom RGB + 8 Launcher Icons
-    GlossyCard(modifier = Modifier.fillMaxWidth().weight(0.40f)) {
+    // 2. Left/Right/Master Touch Controls + 8 Themes + Custom RGB + 8 Launcher Icons
+    GlossyCard(modifier = Modifier.fillMaxWidth().weight(0.42f)) {
       Column(
         modifier = Modifier.fillMaxSize().padding(10.dp),
         verticalArrangement = Arrangement.SpaceEvenly,
@@ -175,11 +177,34 @@ fun SettingsScreen(
             color = palette.textPrimary,
             fontWeight = FontWeight.SemiBold,
             fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
           )
           Switch(
             checked = prefs.touchControlsEnabled,
             onCheckedChange = onToggleTouchControls,
             modifier = Modifier.testTag("settings_touch_controls_switch"),
+          )
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          CompactTouchChip(
+            label = "${strings.leftBud}: ${if (prefs.leftTouchEnabled) strings.on else strings.off}",
+            active = prefs.leftTouchEnabled,
+            onClick = { onToggleLeftTouch(!prefs.leftTouchEnabled) },
+            testTagName = "settings_left_touch_toggle",
+            modifier = Modifier.weight(1f),
+          )
+          CompactTouchChip(
+            label = "${strings.rightBud}: ${if (prefs.rightTouchEnabled) strings.on else strings.off}",
+            active = prefs.rightTouchEnabled,
+            onClick = { onToggleRightTouch(!prefs.rightTouchEnabled) },
+            testTagName = "settings_right_touch_toggle",
+            modifier = Modifier.weight(1f),
           )
         }
 
@@ -470,7 +495,7 @@ fun HardwareCheckScreen(
       Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
           text =
-            "MTU ${bleDiagnostics.mtu} · RX=${bleDiagnostics.packetCount} · EQ=${audioDiagnostics.equalizerBandCount}b · ${bleDiagnostics.deviceAddress}",
+            "${bleDiagnostics.activeTransport.name} · MTU ${bleDiagnostics.mtu} · RX=${bleDiagnostics.packetCount} · EQ=${audioDiagnostics.equalizerBandCount}b · ${bleDiagnostics.deviceAddress}",
           color = palette.textSecondary,
           fontSize = 11.sp,
           maxLines = 1,
@@ -511,7 +536,7 @@ fun AdvancedHexScreen(
   strings: AppStrings,
   prefs: UserPreferences,
   hexLog: List<HexLogEntry>,
-  onSaveCommands: (String, String, String) -> Unit,
+  onSaveCommands: (String, String, String, String, String) -> Unit,
   onSendHex: (String) -> Unit,
   onQueryNow: () -> Unit,
   onCopyLog: () -> String,
@@ -525,8 +550,10 @@ fun AdvancedHexScreen(
   val context = LocalContext.current
 
   var unlockCmd by remember(prefs.savedUnlockCommand) { mutableStateOf(prefs.savedUnlockCommand) }
-  var touchOnCmd by remember(prefs.savedTouchOnCommand) { mutableStateOf(prefs.savedTouchOnCommand) }
-  var touchOffCmd by remember(prefs.savedTouchOffCommand) { mutableStateOf(prefs.savedTouchOffCommand) }
+  var leftOnCmd by remember(prefs.savedLeftTouchOnCmd) { mutableStateOf(prefs.savedLeftTouchOnCmd) }
+  var leftOffCmd by remember(prefs.savedLeftTouchOffCmd) { mutableStateOf(prefs.savedLeftTouchOffCmd) }
+  var rightOnCmd by remember(prefs.savedRightTouchOnCmd) { mutableStateOf(prefs.savedRightTouchOnCmd) }
+  var rightOffCmd by remember(prefs.savedRightTouchOffCmd) { mutableStateOf(prefs.savedRightTouchOffCmd) }
   var customHex by remember { mutableStateOf("") }
   var showSavedEditor by remember { mutableStateOf(false) }
   var rxOnlyFilter by remember { mutableStateOf(false) }
@@ -543,7 +570,7 @@ fun AdvancedHexScreen(
   ) {
     SettingsTopHeader(title = strings.advTitle, onBack = onBack)
 
-    // Collapsible Saved Unverified Commands card so Live RX/TX Log gets full viewport room
+    // Collapsible Saved Hex Overrides card so Live RX/TX Log gets full viewport room
     GlossyCard(
       modifier = Modifier.fillMaxWidth(),
       cornerRadius = 16.dp,
@@ -551,7 +578,7 @@ fun AdvancedHexScreen(
     ) {
       Column(
         modifier = Modifier.fillMaxWidth().padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -575,7 +602,7 @@ fun AdvancedHexScreen(
           OutlinedTextField(
             value = unlockCmd,
             onValueChange = { unlockCmd = it },
-            label = { Text(strings.advUnlockCmd, fontSize = 11.sp) },
+            label = { Text(strings.advUnlockCmd, fontSize = 10.sp) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
           )
@@ -584,22 +611,41 @@ fun AdvancedHexScreen(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             OutlinedTextField(
-              value = touchOnCmd,
-              onValueChange = { touchOnCmd = it },
-              label = { Text(strings.advTouchOnCmd, fontSize = 10.sp) },
+              value = leftOnCmd,
+              onValueChange = { leftOnCmd = it },
+              label = { Text(strings.advLeftTouchOnCmd, fontSize = 9.5.sp) },
               singleLine = true,
               modifier = Modifier.weight(1f),
             )
             OutlinedTextField(
-              value = touchOffCmd,
-              onValueChange = { touchOffCmd = it },
-              label = { Text(strings.advTouchOffCmd, fontSize = 10.sp) },
+              value = leftOffCmd,
+              onValueChange = { leftOffCmd = it },
+              label = { Text(strings.advLeftTouchOffCmd, fontSize = 9.5.sp) },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            OutlinedTextField(
+              value = rightOnCmd,
+              onValueChange = { rightOnCmd = it },
+              label = { Text(strings.advRightTouchOnCmd, fontSize = 9.5.sp) },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+              value = rightOffCmd,
+              onValueChange = { rightOffCmd = it },
+              label = { Text(strings.advRightTouchOffCmd, fontSize = 9.5.sp) },
               singleLine = true,
               modifier = Modifier.weight(1f),
             )
           }
           Button(
-            onClick = { onSaveCommands(unlockCmd, touchOnCmd, touchOffCmd) },
+            onClick = { onSaveCommands(unlockCmd, leftOnCmd, leftOffCmd, rightOnCmd, rightOffCmd) },
             modifier = Modifier.fillMaxWidth().height(40.dp).testTag("save_unverified_cmds_button"),
           ) { Text(strings.save) }
         }
@@ -914,5 +960,42 @@ private fun SettingsTileButton(
         overflow = TextOverflow.Ellipsis,
       )
     }
+  }
+}
+
+@Composable
+private fun CompactTouchChip(
+  label: String,
+  active: Boolean,
+  onClick: () -> Unit,
+  testTagName: String,
+  modifier: Modifier = Modifier,
+) {
+  val palette = LocalGlossyPalette.current
+  val shape = RoundedCornerShape(10.dp)
+  Box(
+    modifier =
+      modifier
+        .height(34.dp)
+        .clip(shape)
+        .background(if (active) palette.accentPrimary.copy(alpha = 0.25f) else palette.gaugeTrack)
+        .border(
+          width = 1.dp,
+          color = if (active) palette.accentSecondary else palette.rimLight,
+          shape = shape,
+        )
+        .clickable(onClick = onClick)
+        .padding(horizontal = 8.dp)
+        .testTag(testTagName),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text = label,
+      color = if (active) palette.accentSecondary else palette.textSecondary,
+      fontSize = 11.sp,
+      fontWeight = FontWeight.Bold,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
   }
 }

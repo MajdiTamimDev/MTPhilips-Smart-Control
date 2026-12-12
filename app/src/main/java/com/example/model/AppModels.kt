@@ -31,7 +31,10 @@ data class BatteryState(
   val caseCharging: Boolean = false,
 )
 
+enum class TransportType { NONE, SPP, BLE }
+
 data class BleDiagnostics(
+  val activeTransport: TransportType = TransportType.NONE,
   val serviceFound: Boolean = false,
   val notificationsEnabled: Boolean = false,
   val packetCount: Int = 0,
@@ -104,7 +107,13 @@ data class UserPreferences(
   val savedUnlockCommand: String = "",
   val savedTouchOnCommand: String = "",
   val savedTouchOffCommand: String = "",
+  val savedLeftTouchOnCmd: String = "",
+  val savedLeftTouchOffCmd: String = "",
+  val savedRightTouchOnCmd: String = "",
+  val savedRightTouchOffCmd: String = "",
   val touchControlsEnabled: Boolean = true,
+  val leftTouchEnabled: Boolean = true,
+  val rightTouchEnabled: Boolean = true,
   val savedLocation: SavedLocation? = null,
   val volumePercent: Int = 70,
   val eqPresetIndex: Int = 0,
