@@ -127,7 +127,7 @@ class Tat3020BleManager(
           performCharacteristicWrite(gatt, tx, req.data, noResponse = true)
           appendHexLog(HexDirection.TX, RcspProtocol.bytesToHex(req.data), req.note)
         }
-        delay(90L)
+        delay(120L)
       }
     }
   }
@@ -171,12 +171,18 @@ class Tat3020BleManager(
     }
   }
 
+  @Volatile private var scanBondedAddress: String? = null
+  private var scanPhaseTwoJob: Job? = null
+
   @SuppressLint("MissingPermission")
-  fun connectOrScan(forceScan: Boolean = false) {
+  fun connectOrScan(forceScan: Boolean = false, manualTap: Boolean = false) {
     synchronized(gattLock) {
       userDisconnected = false
       reconnectJob?.cancel()
       reconnectJob = null
+      if (manualTap) {
+        reconnectAttempt = 0
+      }
 
       val adapter = bluetoothAdapter
       if (adapter == null || !adapter.isEnabled) {
@@ -240,18 +246,24 @@ class Tat3020BleManager(
     stopScanInternal()
     closeGattInternal()
     activeScanner = scanner
+    scanBondedAddress = findBondedTat3020()?.address
     _connectionState.value = BleConnectionState.SCANNING
     _diagnostics.update { it.copy(lastError = null) }
-    appendHexLog(HexDirection.SYS, "0x05D6", "Filtered BLE scan (15s) for TAT3020")
+    appendHexLog(
+      HexDirection.SYS,
+      scanBondedAddress ?: "0x05D6",
+      "BLE scan (15s LOW_LATENCY) for 0x05D6 / TAT3020 / Philips",
+    )
 
-    val filters =
-      listOf(
-        // Empty mask matches any manufacturer payload for 0x05D6
-        ScanFilter.Builder()
-          .setManufacturerData(RcspProtocol.MANUFACTURER_ID, byteArrayOf(), byteArrayOf())
-          .build(),
-        ScanFilter.Builder().setDeviceName(RcspProtocol.DEFAULT_DEVICE_NAME).build(),
-      )
+    val filters = mutableListOf(
+      ScanFilter.Builder()
+        .setManufacturerData(RcspProtocol.MANUFACTURER_ID, byteArrayOf(), byteArrayOf())
+        .build(),
+      ScanFilter.Builder().setDeviceName(RcspProtocol.DEFAULT_DEVICE_NAME).build(),
+    )
+    scanBondedAddress?.let { addr ->
+      filters.add(ScanFilter.Builder().setDeviceAddress(addr).build())
+    }
     val settings =
       ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
 
@@ -264,14 +276,30 @@ class Tat3020BleManager(
         return
       }
 
+    // Phase 2 at 7s: widen to unfiltered LOW_LATENCY matching in callback if hardware filters missed
+    scanPhaseTwoJob =
+      scope.launch {
+        delay(7_000L)
+        if (_connectionState.value == BleConnectionState.SCANNING && hasScanPermission()) {
+          runCatching { scanner.stopScan(scanCallback) }
+          delay(120L)
+          if (_connectionState.value == BleConnectionState.SCANNING && hasScanPermission()) {
+            appendHexLog(HexDirection.SYS, "SCAN", "Widening BLE scan (unfiltered match)")
+            runCatching { scanner.startScan(null, settings, scanCallback) }
+          }
+        }
+      }
+
     scanTimeoutJob =
       scope.launch {
         delay(15_000L)
         if (_connectionState.value == BleConnectionState.SCANNING) {
           stopScanInternal()
           _connectionState.value = BleConnectionState.DISCONNECTED
+          // Allow alternating back to bonded device on future manual/backoff attempt
+          consecutiveBondedFailures = 0
           appendHexLog(HexDirection.SYS, "--", "Scan timeout (15s), device not found")
-          scheduleReconnect()
+          scheduleReconnect(preferScan = false)
         }
       }
   }
@@ -287,7 +315,13 @@ class Tat3020BleManager(
             ?: ""
         val hasManufacturer =
           result.scanRecord?.getManufacturerSpecificData(RcspProtocol.MANUFACTURER_ID) != null
-        if (hasManufacturer || name.contains(RcspProtocol.TARGET_NAME_KEYWORD, ignoreCase = true)) {
+        val matchesBondedAddr =
+          scanBondedAddress != null && dev.address.equals(scanBondedAddress, ignoreCase = true)
+        val matchesName =
+          name.contains(RcspProtocol.TARGET_NAME_KEYWORD, ignoreCase = true) ||
+            name.contains("Philips", ignoreCase = true)
+
+        if (hasManufacturer || matchesBondedAddr || matchesName) {
           stopScanInternal()
           if (name.isNotBlank()) _deviceName.value = name
           lastScannedBleDevice = dev
@@ -308,6 +342,8 @@ class Tat3020BleManager(
 
   @SuppressLint("MissingPermission")
   private fun stopScanInternal() {
+    scanPhaseTwoJob?.cancel()
+    scanPhaseTwoJob = null
     scanTimeoutJob?.cancel()
     scanTimeoutJob = null
     val scanner = activeScanner
@@ -563,9 +599,19 @@ class Tat3020BleManager(
 
   private fun handleCharacteristicNotify(chunk: ByteArray) {
     if (chunk.isEmpty()) return
-    appendHexLog(HexDirection.RX, RcspProtocol.bytesToHex(chunk), "Chunk (${chunk.size}B)")
+    val rawHex = RcspProtocol.bytesToHex(chunk)
     val frames = reassembler.appendAndExtract(chunk)
+    if (frames.isEmpty()) {
+      appendHexLog(HexDirection.RX, rawHex, "Raw chunk (${chunk.size}B)")
+      return
+    }
     for (frame in frames) {
+      val frameHex = RcspProtocol.bytesToHex(frame.rawBytes)
+      appendHexLog(
+        HexDirection.RX,
+        frameHex,
+        String.format(Locale.US, "Frame op=0x%02X len=%d", frame.opcode, frame.payload.size),
+      )
       _diagnostics.update { it.copy(packetCount = it.packetCount + 1) }
       val effect = RcspProtocol.inspectFrame(frame)
       if (effect.battery != null && effect.batteryParsed) {
@@ -591,7 +637,7 @@ class Tat3020BleManager(
       val nameChar = deviceNameCharacteristic
       if (nameChar != null && hasConnectPermission()) {
         runCatching { gatt.readCharacteristic(nameChar) }
-        delay(120L)
+        delay(150L)
       }
       enqueueCommand(RcspProtocol.CMD_STATUS_QUERY, "Initial status query")
       enqueueCommand(RcspProtocol.CMD_SYSTEM_INFO, "Initial system info")
@@ -661,7 +707,7 @@ class Tat3020BleManager(
   private fun scheduleReconnect(preferScan: Boolean = false) {
     if (userDisconnected || !isBluetoothEnabled() || !hasConnectPermission()) return
     reconnectJob?.cancel()
-    val delays = longArrayOf(2_000L, 4_000L, 8_000L, 15_000L, 30_000L)
+    val delays = longArrayOf(1_500L, 3_000L, 5_000L, 10_000L, 15_000L)
     val delayMs = delays[reconnectAttempt.coerceAtMost(delays.lastIndex)]
     reconnectAttempt++
     reconnectJob =
@@ -800,6 +846,11 @@ class Tat3020BleManager(
 
   fun queryStatus() {
     enqueueCommand(RcspProtocol.CMD_STATUS_QUERY, "Manual status query")
+  }
+
+  fun queryNow() {
+    enqueueCommand(RcspProtocol.CMD_STATUS_QUERY, "Query Now: Status (0x03)")
+    enqueueCommand(RcspProtocol.CMD_SYSTEM_INFO, "Query Now: SysInfo (0x07)")
   }
 
   fun sendHexCommand(hex: String, note: String = "Custom hex"): Boolean {

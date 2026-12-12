@@ -118,9 +118,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun reconnectBle() {
     if (ble.hasConnectPermission()) {
       Tat3020BleService.startIfPermitted(app, ble)
-      ble.connectOrScan()
+      ble.connectOrScan(manualTap = true)
     } else {
-      ble.connectOrScan()
+      ble.connectOrScan(manualTap = true)
     }
   }
 
@@ -288,6 +288,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       return
     }
     ble.sendHexCommand(hex, "Manual hex injection")
+  }
+
+  fun queryNow() {
+    if (connectionState.value != BleConnectionState.CONNECTED) {
+      showToast(currentStrings().notConnectedWarning)
+      return
+    }
+    ble.queryNow()
+  }
+
+  fun formatHexLogForCopy(): String {
+    return hexLog.value.joinToString("\n") { entry ->
+      "${entry.timestamp} [${entry.direction.name}] ${entry.hex} (${entry.note})"
+    }
   }
 
   fun clearHexLog() = ble.clearHexLog()

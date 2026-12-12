@@ -119,6 +119,8 @@ data class AppStrings(
   val advTouchOnCmd: String,
   val advTouchOffCmd: String,
   val advConsoleTitle: String,
+  val advQueryNow: String,
+  val advCopyLog: String,
   val advNoFrames: String,
   // Permissions sheet
   val permTitle: String,
@@ -134,6 +136,7 @@ data class AppStrings(
   val msgCommandsSaved: String,
   val msgIconUpdated: String,
   val msgAppNotFound: String,
+  val msgLogCopied: String,
   val aboutExactText: String,
 )
 
@@ -251,6 +254,8 @@ private val EnglishStrings =
     advTouchOnCmd = "Touch Controls ON (Hex)",
     advTouchOffCmd = "Touch Controls OFF (Hex)",
     advConsoleTitle = "Live RX / TX Log",
+    advQueryNow = "Query Now",
+    advCopyLog = "Copy Log",
     advNoFrames = "No frames logged yet. Connect earbuds to capture RX.",
     permTitle = "Permissions",
     permRequestAll = "Grant Permissions",
@@ -264,6 +269,7 @@ private val EnglishStrings =
     msgCommandsSaved = "Saved commands updated",
     msgIconUpdated = "Launcher icon updated (home screen may refresh shortly)",
     msgAppNotFound = "System app not available",
+    msgLogCopied = "Log copied to clipboard",
     aboutExactText = "Philips Smart Control / V1.0 Build 0.1 / Development : Majdi Tamim / MTProducts ©️2027",
   )
 
@@ -381,6 +387,8 @@ private val ArabicStrings =
     advTouchOnCmd = "تفعيل لمس السماعات (Hex)",
     advTouchOffCmd = "تعطيل لمس السماعات (Hex)",
     advConsoleTitle = "سجل RX / TX المباشر",
+    advQueryNow = "استعلام الآن",
+    advCopyLog = "نسخ السجل",
     advNoFrames = "لا توجد حزم مسجلة بعد. اتصل بالسماعة لالتقاط الردود.",
     permTitle = "الأذونات المطلوبة",
     permRequestAll = "منح الأذونات",
@@ -394,6 +402,7 @@ private val ArabicStrings =
     msgCommandsSaved = "تم حفظ الأوامر",
     msgIconUpdated = "تم تغيير أيقونة التطبيق (قد يتحدث الشاشة الرئيسية خلال لحظات)",
     msgAppNotFound = "التطبيق غير متوفر على الجهاز",
+    msgLogCopied = "تم نسخ السجل للحافظة",
     aboutExactText = "Philips Smart Control / V1.0 Build 0.1 / Development : Majdi Tamim / MTProducts ©️2027",
   )
 

@@ -45,9 +45,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -508,12 +513,16 @@ fun AdvancedHexScreen(
   hexLog: List<HexLogEntry>,
   onSaveCommands: (String, String, String) -> Unit,
   onSendHex: (String) -> Unit,
+  onQueryNow: () -> Unit,
+  onCopyLog: () -> String,
+  onShowToast: (String) -> Unit,
   onClearLog: () -> Unit,
   onBack: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   BackHandler(onBack = onBack)
   val palette = LocalGlossyPalette.current
+  val context = LocalContext.current
 
   var unlockCmd by remember(prefs.savedUnlockCommand) { mutableStateOf(prefs.savedUnlockCommand) }
   var touchOnCmd by remember(prefs.savedTouchOnCommand) { mutableStateOf(prefs.savedTouchOnCommand) }
@@ -526,7 +535,7 @@ fun AdvancedHexScreen(
   ) {
     SettingsTopHeader(title = strings.advTitle, onBack = onBack)
 
-    // Saved unverified commands
+    // Saved unverified commands (compact card)
     GlossyCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
       Column(
         modifier = Modifier.fillMaxWidth().padding(10.dp),
@@ -566,12 +575,12 @@ fun AdvancedHexScreen(
         }
         Button(
           onClick = { onSaveCommands(unlockCmd, touchOnCmd, touchOffCmd) },
-          modifier = Modifier.fillMaxWidth().height(42.dp).testTag("save_unverified_cmds_button"),
+          modifier = Modifier.fillMaxWidth().height(40.dp).testTag("save_unverified_cmds_button"),
         ) { Text(strings.save) }
       }
     }
 
-    // Custom Hex Injection + Live Log
+    // Custom Hex Injection + Query Now + Copy Log + Live RX/TX Log
     GlossyCard(modifier = Modifier.fillMaxWidth().weight(1f), cornerRadius = 16.dp) {
       Column(
         modifier = Modifier.fillMaxSize().padding(10.dp),
@@ -587,9 +596,27 @@ fun AdvancedHexScreen(
             color = palette.textPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
           )
-          TextButton(onClick = onClearLog, modifier = Modifier.height(32.dp)) {
-            Text(strings.clear, fontSize = 11.sp)
+          Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            TextButton(
+              onClick = onQueryNow,
+              modifier = Modifier.height(32.dp).testTag("query_now_button"),
+            ) { Text(strings.advQueryNow, fontSize = 10.sp, maxLines = 1) }
+            TextButton(
+              onClick = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("RCSP Log", onCopyLog()))
+                onShowToast(strings.msgLogCopied)
+              },
+              modifier = Modifier.height(32.dp).testTag("copy_log_button"),
+            ) { Text(strings.advCopyLog, fontSize = 10.sp, maxLines = 1) }
+            TextButton(
+              onClick = onClearLog,
+              modifier = Modifier.height(32.dp).testTag("clear_log_button"),
+            ) { Text(strings.clear, fontSize = 10.sp, maxLines = 1) }
           }
         }
         Row(
@@ -610,13 +637,13 @@ fun AdvancedHexScreen(
           ) { Text(strings.send) }
         }
         Column(
-          modifier = Modifier.fillMaxWidth().weight(1f),
+          modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
           verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
           if (hexLog.isEmpty()) {
             Text(text = strings.advNoFrames, color = palette.textSecondary, fontSize = 11.sp)
           } else {
-            hexLog.take(6).forEach { entry ->
+            hexLog.take(14).forEach { entry ->
               val dirColor =
                 when (entry.direction) {
                   HexDirection.TX -> palette.accentSecondary
@@ -627,8 +654,9 @@ fun AdvancedHexScreen(
                 text = "[${entry.direction.name}] ${entry.hex} (${entry.note})",
                 color = dirColor,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                maxLines = 1,
+                fontSize = 9.5.sp,
+                lineHeight = 12.sp,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
               )
             }

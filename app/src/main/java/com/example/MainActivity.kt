@@ -218,6 +218,9 @@ private fun MainAppRoot(
           hexLog = hexLog,
           onSaveCommands = viewModel::saveUnverifiedCommands,
           onSendHex = viewModel::sendCustomHex,
+          onQueryNow = viewModel::queryNow,
+          onCopyLog = viewModel::formatHexLogForCopy,
+          onShowToast = viewModel::showToast,
           onClearLog = viewModel::clearHexLog,
           onBack = { overlayRoute = OverlayRoute.SETTINGS },
         )
