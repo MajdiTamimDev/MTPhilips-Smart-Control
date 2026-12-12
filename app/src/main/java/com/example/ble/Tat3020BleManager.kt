@@ -312,25 +312,36 @@ class Tat3020BleManager(
     }
 
     var socket: BluetoothSocket? = null
+    var sppMethod = "SPP Secure"
     var lastErr: String? = null
 
-    // Attempt 1: Standard SPP UUID RFCOMM socket
+    // Attempt 1: Standard secure SPP UUID RFCOMM socket
     try {
       socket = device.createRfcommSocketToServiceRecord(RcspProtocol.SPP_UUID)
       socket.connect()
-    } catch (e: IOException) {
-      lastErr = e.message ?: "SPP UUID connect failed"
-      runCatching { socket?.close() }
-      socket = null
     } catch (e: Exception) {
-      lastErr = e.message ?: "SPP UUID error"
+      lastErr = e.message ?: "SPP secure connect failed"
       runCatching { socket?.close() }
       socket = null
     }
 
-    // Attempt 2: Reflection fallback to RFCOMM channel 1 for Samsung One UI SDP quirks
+    // Attempt 2: Insecure SPP UUID RFCOMM socket (handles One UI SDP/auth quirks)
     if (socket == null && !userDisconnected) {
-      appendHexLog(HexDirection.SYS, device.address, "SPP UUID failed ($lastErr) -> trying channel 1 fallback")
+      appendHexLog(HexDirection.SYS, device.address, "SPP secure failed ($lastErr) -> trying SPP insecure")
+      try {
+        socket = device.createInsecureRfcommSocketToServiceRecord(RcspProtocol.SPP_UUID)
+        socket.connect()
+        sppMethod = "SPP Insecure"
+      } catch (e: Exception) {
+        lastErr = e.message ?: "SPP insecure connect failed"
+        runCatching { socket?.close() }
+        socket = null
+      }
+    }
+
+    // Attempt 3: Reflection fallback to RFCOMM channel 1
+    if (socket == null && !userDisconnected) {
+      appendHexLog(HexDirection.SYS, device.address, "SPP insecure failed ($lastErr) -> trying ch1 fallback")
       try {
         val method =
           device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
@@ -338,6 +349,7 @@ class Tat3020BleManager(
         if (fallback != null) {
           fallback.connect()
           socket = fallback
+          sppMethod = "RFCOMM ch1"
         }
       } catch (e: Exception) {
         lastErr = e.cause?.message ?: e.message ?: "RFCOMM ch1 failed"
@@ -383,7 +395,7 @@ class Tat3020BleManager(
       }
     }
 
-    appendHexLog(HexDirection.SYS, device.address, "Connected via Classic SPP RFCOMM")
+    appendHexLog(HexDirection.SYS, device.address, "Connected via Classic SPP ($sppMethod)")
     saveLastKnownLocationSnapshot()
 
     startSppReaderLoop(connectedSocket, inStream)
@@ -396,23 +408,58 @@ class Tat3020BleManager(
     return true
   }
 
+  private fun isFatalSocketCloseError(msg: String?): Boolean {
+    val m = msg.orEmpty().lowercase(Locale.US)
+    return m.contains("closed") ||
+      m.contains("broken pipe") ||
+      m.contains("connection reset") ||
+      m.contains("bad file") ||
+      m.contains("not connected") ||
+      m.contains("read return: -1")
+  }
+
   private fun startSppReaderLoop(socket: BluetoothSocket, inStream: java.io.InputStream) {
     sppReaderJob?.cancel()
     sppReaderJob =
       scope.launch {
         val buffer = ByteArray(1024)
+        var consecutiveEof = 0
+        var transientLogged = false
         try {
           while (isActive && !userDisconnected && socket === sppSocket && socket.isConnected) {
-            val bytesRead = inStream.read(buffer)
-            if (bytesRead <= 0) {
-              break
+            try {
+              val bytesRead = inStream.read(buffer)
+              if (bytesRead > 0) {
+                consecutiveEof = 0
+                transientLogged = false
+                val chunk = buffer.copyOf(bytesRead)
+                handleIncomingBytes(chunk, sourceTag = "SPP")
+              } else if (bytesRead == 0) {
+                // Non-fatal 0-byte read; keep SPP link alive
+                delay(25L)
+              } else {
+                // bytesRead < 0 (-1): only tear down if socket disconnected or repeated EOF
+                consecutiveEof++
+                if (!socket.isConnected || consecutiveEof >= 3) {
+                  appendHexLog(HexDirection.SYS, "--", "SPP stream EOF (connected=${socket.isConnected})")
+                  break
+                }
+                delay(120L)
+              }
+            } catch (e: IOException) {
+              if (userDisconnected || socket !== sppSocket) break
+              val msg = e.message ?: "IO error"
+              if (!socket.isConnected || isFatalSocketCloseError(msg)) {
+                appendHexLog(HexDirection.SYS, "--", "SPP closed: $msg")
+                break
+              }
+              // Transient timeout / non-fatal read hiccup while socket stays connected
+              if (!transientLogged) {
+                transientLogged = true
+                appendHexLog(HexDirection.SYS, "--", "SPP transient read notice: $msg")
+              }
+              delay(150L)
             }
-            val chunk = buffer.copyOf(bytesRead)
-            handleIncomingBytes(chunk, sourceTag = "SPP")
-          }
-        } catch (e: IOException) {
-          if (!userDisconnected && socket === sppSocket) {
-            appendHexLog(HexDirection.SYS, "--", "SPP read ended: ${e.message ?: "closed"}")
           }
         } finally {
           if (!userDisconnected && socket === sppSocket && _activeTransport.value == TransportType.SPP) {
@@ -784,6 +831,9 @@ class Tat3020BleManager(
     appendHexLog(HexDirection.RX, rawHex, "$sourceTag ${chunk.size}B")
 
     val frames = reassembler.appendAndExtract(chunk)
+    // Count every incoming RX chunk (even partial or non-FE DC BA bytes) so RX count & LAST RX always surface activity
+    _diagnostics.update { it.copy(packetCount = it.packetCount + frames.size.coerceAtLeast(1)) }
+
     for (frame in frames) {
       val frameHex = RcspProtocol.bytesToHex(frame.rawBytes)
       if (frameHex != rawHex) {
@@ -793,7 +843,6 @@ class Tat3020BleManager(
           String.format(Locale.US, "$sourceTag Frame op=0x%02X len=%d", frame.opcode, frame.payload.size),
         )
       }
-      _diagnostics.update { it.copy(packetCount = it.packetCount + 1) }
       val effect = RcspProtocol.inspectFrame(frame)
       if (effect.battery != null && effect.batteryParsed) {
         _batteryState.value = effect.battery

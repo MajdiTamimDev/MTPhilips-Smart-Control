@@ -219,6 +219,7 @@ private fun MainAppRoot(
           strings = strings,
           prefs = prefs,
           hexLog = hexLog,
+          rxPacketCount = bleDiag.packetCount,
           onSaveCommands = viewModel::saveUnverifiedCommands,
           onSendHex = viewModel::sendCustomHex,
           onQueryNow = viewModel::queryNow,

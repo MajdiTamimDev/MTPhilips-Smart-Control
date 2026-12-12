@@ -536,6 +536,7 @@ fun AdvancedHexScreen(
   strings: AppStrings,
   prefs: UserPreferences,
   hexLog: List<HexLogEntry>,
+  rxPacketCount: Int,
   onSaveCommands: (String, String, String, String, String) -> Unit,
   onSendHex: (String) -> Unit,
   onQueryNow: () -> Unit,
@@ -719,9 +720,9 @@ fun AdvancedHexScreen(
           Text(
             text =
               if (latestRx != null) {
-                "LAST RX: ${latestRx.hex}"
+                "LAST RX (RX=$rxPacketCount): ${latestRx.hex}"
               } else {
-                "LAST RX: --"
+                "LAST RX (RX=$rxPacketCount): --"
               },
             color = palette.success,
             fontFamily = FontFamily.Monospace,
