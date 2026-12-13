@@ -89,5 +89,45 @@ class AudioEqFormulaTest {
       )
     assertTrue(deEssed.effectiveBandsMb[3] < 0)
     assertTrue(deEssed.effectiveBandsMb[4] < 0)
+    assertTrue(deEssed.deEssRatio > 2.0f)
+    assertTrue(deEssed.recommendedInputGainDb >= 0f)
+  }
+
+  @Test
+  fun `dynamics pre and post bands stay within clipping bounds and avoid harsh volume drop`() {
+    val danceBands = EqPresetsCatalog.philipsPresets[EqPresetsCatalog.DANCE_PRESET_INDEX].bandsMb
+    val extremeMedia =
+      AudioEqFormula.computeEffectiveProfile(
+        mediaBandsMb = danceBands,
+        selectedPresetIndex = EqPresetsCatalog.DANCE_PRESET_INDEX,
+        isCallActive = false,
+        requestedBassBoost = 1000,
+        hearingBoostEnabled = true,
+        deEssEnabled = false,
+        spatialAudioEnabled = true,
+      )
+
+    for (i in 0 until 5) {
+      val combined = extremeMedia.preEqBandsDb[i] + extremeMedia.postEqBandsDb[i]
+      assertTrue("Band $i exceeded [-12, +12] dB: $combined", combined in -12.01f..12.01f)
+    }
+    assertTrue(extremeMedia.recommendedInputGainDb >= -3.0f)
+    assertTrue(extremeMedia.limiterThresholdDb <= 0f)
+
+    val callProfile =
+      AudioEqFormula.computeEffectiveProfile(
+        mediaBandsMb = danceBands,
+        selectedPresetIndex = EqPresetsCatalog.DANCE_PRESET_INDEX,
+        isCallActive = true,
+        requestedBassBoost = 1000,
+        hearingBoostEnabled = true,
+        deEssEnabled = true,
+        spatialAudioEnabled = true,
+      )
+    assertEquals(0, callProfile.effectiveBassBoost)
+    assertFalse(callProfile.effectiveSpatialEnabled)
+    assertTrue(callProfile.voiceLevelingRatio >= 2.5f)
+    assertTrue(callProfile.deEssRatio >= 2.8f)
+    assertTrue(callProfile.preEqBandsDb[0] < 0f)
   }
 }

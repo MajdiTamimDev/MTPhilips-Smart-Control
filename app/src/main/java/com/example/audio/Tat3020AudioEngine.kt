@@ -8,6 +8,7 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.audiofx.BassBoost
+import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
@@ -15,6 +16,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.telephony.TelephonyManager
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import com.example.model.AudioDiagnostics
 import com.example.model.AudioProfileMode
@@ -49,12 +51,17 @@ object EqPresetsCatalog {
 }
 
 /**
- * Pure JVM equalizer and call/media profile calculator so unit tests can verify behavior directly.
+ * Pure JVM equalizer, dynamics headroom, and call/media profile calculator so unit tests can
+ * verify frequency shaping, clipping protection, and call/media restoration directly.
  */
 object AudioEqFormula {
   val CALLS_VOICE_CURVE_MB: List<Int> = listOf(-500, -100, 650, 600, 150)
-  private val HEARING_BOOST_DELTA_MB: List<Int> = listOf(150, 350, 550, 450, 250)
-  private val DE_ESS_DELTA_MB: List<Int> = listOf(0, 0, -50, -350, -450)
+
+  // Focused vocal clarity curve: gently tames 60Hz rumble and boosts speech intelligibility (910Hz - 3.6kHz)
+  private val HEARING_BOOST_DELTA_MB: List<Int> = listOf(-50, 150, 450, 500, 200)
+
+  // Realistic sibilance reduction targeting 3.6kHz - 14kHz without dulling lower mids
+  private val DE_ESS_DELTA_MB: List<Int> = listOf(0, 0, -50, -400, -500)
 
   data class ComputedAudioProfile(
     val effectiveBandsMb: List<Int>,
@@ -62,6 +69,12 @@ object AudioEqFormula {
     val effectiveSpatialEnabled: Boolean,
     val profileMode: AudioProfileMode,
     val blockedDanceDuringCall: Boolean,
+    val preEqBandsDb: List<Float> = effectiveBandsMb.map { it / 100f },
+    val postEqBandsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
+    val recommendedInputGainDb: Float = 0f,
+    val limiterThresholdDb: Float = -1.0f,
+    val deEssRatio: Float = 1.5f,
+    val voiceLevelingRatio: Float = 1.4f,
   )
 
   fun computeEffectiveProfile(
@@ -78,41 +91,109 @@ object AudioEqFormula {
       else listOf(0, 0, 0, 0, 0)
 
     if (isCallActive) {
-      // Strictly block Dance and heavy bass during active calls; switch the same EQ engine to voice clarity
-      val voiceBands = CALLS_VOICE_CURVE_MB.toMutableList()
+      // Strictly suppress Dance/heavy bass/spatial muddiness during active calls;
+      // prioritize balanced speech clarity and line stability.
+      val voiceEffective = CALLS_VOICE_CURVE_MB.toMutableList()
+      val postDeltasMb = MutableList(5) { 0 }
+
       if (hearingBoostEnabled) {
-        // Focus speech clarity boost on voice frequencies (230Hz - 3.6kHz) without adding sub-bass boom
-        voiceBands[1] += 150
-        voiceBands[2] += 300
-        voiceBands[3] += 250
+        postDeltasMb[1] += 150
+        postDeltasMb[2] += 300
+        postDeltasMb[3] += 250
       }
       if (deEssEnabled) {
-        for (i in 0 until 5) voiceBands[i] += DE_ESS_DELTA_MB[i]
+        for (i in 0 until 5) postDeltasMb[i] += DE_ESS_DELTA_MB[i]
       }
+      for (i in 0 until 5) {
+        voiceEffective[i] = (voiceEffective[i] + postDeltasMb[i]).coerceIn(-1200, 1200)
+      }
+
+      val preDb = CALLS_VOICE_CURVE_MB.map { it / 100f }
+      val postDb =
+        (0 until 5).map { i ->
+          val totalClamped = (preDb[i] + postDeltasMb[i] / 100f).coerceIn(-12f, 12f)
+          totalClamped - preDb[i]
+        }
+
       val danceOrBassRequested =
         selectedPresetIndex == EqPresetsCatalog.DANCE_PRESET_INDEX || requestedBassBoost > 0
       return ComputedAudioProfile(
-        effectiveBandsMb = voiceBands.map { it.coerceIn(-1200, 1200) },
+        effectiveBandsMb = voiceEffective,
         effectiveBassBoost = 0,
         effectiveSpatialEnabled = false,
         profileMode = AudioProfileMode.CALLS,
         blockedDanceDuringCall = danceOrBassRequested,
+        preEqBandsDb = preDb,
+        postEqBandsDb = postDb,
+        recommendedInputGainDb = 0.6f,
+        limiterThresholdDb = -1.5f,
+        deEssRatio = if (deEssEnabled) 3.0f else 1.8f,
+        voiceLevelingRatio = if (hearingBoostEnabled) 2.8f else 2.5f,
       )
     }
 
+    val safeBass = requestedBassBoost.coerceIn(0, 1000)
     val mediaAdjusted = safeMedia.toMutableList()
+    val postDeltasMb = MutableList(5) { 0 }
+
     if (hearingBoostEnabled) {
-      for (i in 0 until 5) mediaAdjusted[i] += HEARING_BOOST_DELTA_MB[i]
+      for (i in 0 until 5) {
+        mediaAdjusted[i] += HEARING_BOOST_DELTA_MB[i]
+        postDeltasMb[i] += HEARING_BOOST_DELTA_MB[i]
+      }
     }
     if (deEssEnabled) {
-      for (i in 0 until 5) mediaAdjusted[i] += DE_ESS_DELTA_MB[i]
+      for (i in 0 until 5) {
+        mediaAdjusted[i] += DE_ESS_DELTA_MB[i]
+        postDeltasMb[i] += DE_ESS_DELTA_MB[i]
+      }
     }
+
+    // Add gentle sub-bass shelf for DynamicsProcessing stage without inflating 5-band EQ UI curves
+    val bassFactor = safeBass / 1000f
+    val postSubBassShelfDb = 4.2f * bassFactor
+    val postWarmBassShelfDb = 1.9f * bassFactor
+    // Subtle airy sparkle when Spatial Soundstage is active without harsh sibilance
+    val spatialAirLiftDb = if (spatialAudioEnabled && !deEssEnabled) 0.8f else 0f
+
+    val preDb = safeMedia.map { it / 100f }
+    val rawPostDb =
+      listOf(
+        (postDeltasMb[0] / 100f) + postSubBassShelfDb,
+        (postDeltasMb[1] / 100f) + postWarmBassShelfDb,
+        postDeltasMb[2] / 100f,
+        postDeltasMb[3] / 100f,
+        (postDeltasMb[4] / 100f) + spatialAirLiftDb,
+      )
+
+    val boundedPostDb =
+      (0 until 5).map { i ->
+        val total = (preDb[i] + rawPostDb[i]).coerceIn(-12f, 12f)
+        total - preDb[i]
+      }
+
+    // Smooth Equal-Loudness + Headroom Compensation:
+    // Avoids sudden volume drops on negative curves (e.g. De-Ess) while softly trimming excess peaks
+    // (> +5 dB) so multi-band compression + limiter prevent digital clipping and AudioFlinger ducking.
+    val combinedDb = (0 until 5).map { i -> preDb[i] + boundedPostDb[i] }
+    val peakDb = combinedDb.maxOrNull() ?: 0f
+    val avgDb = combinedDb.average().toFloat()
+    val softHeadroomDb = if (peakDb > 5.0f) -((peakDb - 5.0f) * 0.38f).coerceIn(0f, 3.0f) else 0f
+    val negativeMakeupDb = if (avgDb < -0.5f) ((-avgDb - 0.5f) * 0.55f).coerceIn(0f, 2.2f) else 0f
+    val recommendedInputGainDb = (softHeadroomDb + negativeMakeupDb).coerceIn(-3.0f, 2.2f)
+
     return ComputedAudioProfile(
       effectiveBandsMb = mediaAdjusted.map { it.coerceIn(-1200, 1200) },
-      effectiveBassBoost = requestedBassBoost.coerceIn(0, 1000),
+      effectiveBassBoost = safeBass,
       effectiveSpatialEnabled = spatialAudioEnabled,
       profileMode = AudioProfileMode.MEDIA,
       blockedDanceDuringCall = false,
+      preEqBandsDb = preDb,
+      postEqBandsDb = boundedPostDb,
+      recommendedInputGainDb = recommendedInputGainDb,
+      limiterThresholdDb = -1.0f,
+      deEssRatio = if (deEssEnabled) 2.8f else 1.5f,
+      voiceLevelingRatio = if (hearingBoostEnabled) 1.7f else 1.4f,
     )
   }
 }
@@ -121,12 +202,20 @@ class Tat3020AudioEngine(private val context: Context) {
   private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
   private val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
 
+  // API 28+ multi-stage DSP (PreEQ + 3-band MBC + PostEQ + Soft Limiter)
+  private var dynamicsProcessing: DynamicsProcessing? = null
+
+  // Legacy fallback effects (API < 28 or OEMs restricting DynamicsProcessing)
   private var equalizer: Equalizer? = null
   private var bassBoost: BassBoost? = null
   private var loudnessEnhancer: LoudnessEnhancer? = null
+
+  // Stereo spatial widening stage (used cautiously at musical strength in Media mode only)
   private var virtualizer: Virtualizer? = null
+
   private var mediaPlayer: MediaPlayer? = null
   private var activeEffectSessionId: Int = 0
+  private var sessionZeroSupported: Boolean = false
 
   private val _diagnostics = MutableStateFlow(AudioDiagnostics())
   val diagnostics: StateFlow<AudioDiagnostics> = _diagnostics.asStateFlow()
@@ -143,25 +232,21 @@ class Tat3020AudioEngine(private val context: Context) {
   private val _isLocalPlaying = MutableStateFlow(false)
   val isLocalPlaying: StateFlow<Boolean> = _isLocalPlaying.asStateFlow()
 
+  // Saved Media state so active calls never corrupt user preferences
   private var lastMediaBandsMb: List<Int> = listOf(0, 0, 0, 0, 0)
   private var lastPresetIndex: Int = 0
   private var lastRequestedBassBoost: Int = 0
   private var lastHearingBoost: Boolean = false
   private var lastDeEss: Boolean = false
   private var lastSpatialAudio: Boolean = false
+  private var savedVolumePercent: Int = 70
+  private var pendingMediaStreamRestore: Boolean = false
 
   private val modeChangedListener: Any? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
       AudioManager.OnModeChangedListener { mode ->
-        val active =
-          mode == AudioManager.MODE_IN_CALL ||
-            mode == AudioManager.MODE_IN_COMMUNICATION ||
-            mode == AudioManager.MODE_RINGTONE ||
-            isTelephonyCallActive()
-        if (_isCallAudioActive.value != active) {
-          _isCallAudioActive.value = active
-          reapplyLastProfile()
-        }
+        val active = isCallAudioMode(mode) || isTelephonyCallActive()
+        handleCallStateTransition(active)
       }
     } else {
       null
@@ -177,51 +262,79 @@ class Tat3020AudioEngine(private val context: Context) {
     }
   }
 
+  fun ensureEffectsInitialized() {
+    val diag = _diagnostics.value
+    if (!diag.equalizerAvailable && (dynamicsProcessing == null && equalizer == null)) {
+      reinitializeEffects(activeEffectSessionId)
+    }
+  }
+
   fun reinitializeEffects(sessionId: Int = activeEffectSessionId) {
     releaseEffects()
     activeEffectSessionId = sessionId
     val errors = mutableListOf<String>()
 
     var eqAvailable = false
+    var bassAvailable = false
+    var loudAvailable = false
     var bandCount = 5
     var centerFreqs = listOf(60, 230, 910, 3600, 14000)
     val devicePresets = mutableListOf<String>()
 
-    runCatching {
-        val eq = Equalizer(0, sessionId)
-        eq.enabled = true
-        equalizer = eq
-        eqAvailable = true
-        val numBands = eq.numberOfBands.toInt().coerceAtLeast(1)
-        bandCount = numBands
-        centerFreqs = (0 until numBands).map { b -> (eq.getCenterFreq(b.toShort()) / 1000) }
-        val presetCount = eq.numberOfPresets.toInt().coerceAtLeast(0)
-        for (i in 0 until presetCount) {
-          devicePresets.add(eq.getPresetName(i.toShort()))
+    // 1. Prefer DynamicsProcessing on Android 9+ (API 28+) for distortion-free multi-stage audio
+    var dpAttached = false
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      runCatching {
+          val dp = createDynamicsProcessing(sessionId)
+          dp.enabled = true
+          dynamicsProcessing = dp
+          dpAttached = true
+          eqAvailable = true
+          bassAvailable = true
+          loudAvailable = true
         }
-      }
-      .onFailure { e -> errors.add("EQ: ${e.javaClass.simpleName}: ${e.message ?: "blocked"}") }
+        .onFailure { e ->
+          errors.add("DP: ${e.javaClass.simpleName}: ${e.message ?: "unavailable"}")
+        }
+    }
 
-    var bassAvailable = false
-    runCatching {
-        val bb = BassBoost(0, sessionId)
-        bb.enabled = false
-        bassBoost = bb
-        bassAvailable = bb.strengthSupported
-      }
-      .onFailure { e -> errors.add("Bass: ${e.javaClass.simpleName}: ${e.message ?: "blocked"}") }
+    // 2. Fallback to legacy Equalizer / BassBoost / LoudnessEnhancer when DP is unavailable or API < 28
+    if (!dpAttached) {
+      runCatching {
+          val eq = Equalizer(0, sessionId)
+          eq.enabled = true
+          equalizer = eq
+          eqAvailable = true
+          val numBands = eq.numberOfBands.toInt().coerceAtLeast(1)
+          bandCount = numBands
+          centerFreqs = (0 until numBands).map { b -> (eq.getCenterFreq(b.toShort()) / 1000) }
+          val presetCount = eq.numberOfPresets.toInt().coerceAtLeast(0)
+          for (i in 0 until presetCount) {
+            devicePresets.add(eq.getPresetName(i.toShort()))
+          }
+        }
+        .onFailure { e -> errors.add("EQ: ${e.javaClass.simpleName}: ${e.message ?: "blocked"}") }
 
-    var loudAvailable = false
-    runCatching {
-        val le = LoudnessEnhancer(sessionId)
-        le.enabled = false
-        loudnessEnhancer = le
-        loudAvailable = true
-      }
-      .onFailure { e ->
-        errors.add("Loudness: ${e.javaClass.simpleName}: ${e.message ?: "blocked"}")
-      }
+      runCatching {
+          val bb = BassBoost(0, sessionId)
+          bb.enabled = false
+          bassBoost = bb
+          bassAvailable = bb.strengthSupported
+        }
+        .onFailure { e -> errors.add("Bass: ${e.javaClass.simpleName}: ${e.message ?: "blocked"}") }
 
+      runCatching {
+          val le = LoudnessEnhancer(sessionId)
+          le.enabled = false
+          loudnessEnhancer = le
+          loudAvailable = true
+        }
+        .onFailure { e ->
+          errors.add("Loudness: ${e.javaClass.simpleName}: ${e.message ?: "blocked"}")
+        }
+    }
+
+    // 3. Stereo spatial widening stage (virtualizer)
     var virtAvailable = false
     runCatching {
         val v = Virtualizer(0, sessionId)
@@ -232,6 +345,10 @@ class Tat3020AudioEngine(private val context: Context) {
       .onFailure { e ->
         errors.add("Spatial: ${e.javaClass.simpleName}: ${e.message ?: "blocked"}")
       }
+
+    if (sessionId == 0 && eqAvailable) {
+      sessionZeroSupported = true
+    }
 
     _diagnostics.update { current ->
       current.copy(
@@ -246,6 +363,86 @@ class Tat3020AudioEngine(private val context: Context) {
       )
     }
     reapplyLastProfile()
+  }
+
+  @RequiresApi(Build.VERSION_CODES.P)
+  private fun createDynamicsProcessing(sessionId: Int): DynamicsProcessing {
+    return try {
+      DynamicsProcessing(0, sessionId, buildDynamicsConfig(channelCount = 2))
+    } catch (_: Throwable) {
+      // Probe device's native channel count (e.g. mono voice/SCO mixes or multi-channel HAL)
+      val probe = DynamicsProcessing(sessionId)
+      val nativeChannels = runCatching { probe.channelCount }.getOrDefault(2).coerceIn(1, 8)
+      runCatching { probe.release() }
+      DynamicsProcessing(0, sessionId, buildDynamicsConfig(channelCount = nativeChannels))
+    }
+  }
+
+  @RequiresApi(Build.VERSION_CODES.P)
+  private fun buildDynamicsConfig(channelCount: Int): DynamicsProcessing.Config {
+    val preEq =
+      DynamicsProcessing.Eq(true, true, 5).apply {
+        for (i in EQ_CUTOFFS_HZ.indices) {
+          setBand(i, DynamicsProcessing.EqBand(true, EQ_CUTOFFS_HZ[i], 0f))
+        }
+      }
+    val mbc =
+      DynamicsProcessing.Mbc(true, true, 3).apply {
+        for (i in MBC_CUTOFFS_HZ.indices) {
+          setBand(
+            i,
+            DynamicsProcessing.MbcBand(
+              true,
+              MBC_CUTOFFS_HZ[i],
+              8f,
+              80f,
+              1.5f,
+              -16f,
+              6f,
+              -90f,
+              1.0f,
+              0f,
+              0f,
+            ),
+          )
+        }
+      }
+    val postEq =
+      DynamicsProcessing.Eq(true, true, 5).apply {
+        for (i in EQ_CUTOFFS_HZ.indices) {
+          setBand(i, DynamicsProcessing.EqBand(true, EQ_CUTOFFS_HZ[i], 0f))
+        }
+      }
+    val limiter =
+      DynamicsProcessing.Limiter(
+        true,
+        true,
+        0,
+        1.5f,
+        65f,
+        8.0f,
+        -1.0f,
+        0.0f,
+      )
+
+    return DynamicsProcessing.Config.Builder(
+        DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+        channelCount,
+        true,
+        5,
+        true,
+        3,
+        true,
+        5,
+        true,
+      )
+      .setPreferredFrameDuration(10.0f)
+      .setInputGainAllChannelsTo(0f)
+      .setPreEqAllChannelsTo(preEq)
+      .setMbcAllChannelsTo(mbc)
+      .setPostEqAllChannelsTo(postEq)
+      .setLimiterAllChannelsTo(limiter)
+      .build()
   }
 
   fun playLocalAudioUri(uri: Uri, displayName: String? = null): Boolean {
@@ -268,8 +465,8 @@ class Tat3020AudioEngine(private val context: Context) {
         mediaPlayer = mp
         _localTrackTitle.value = resolvedName
         _isLocalPlaying.value = true
-        // If Session 0 was restricted by OEM firmware, attach effects to local player's session
-        if (!_diagnostics.value.equalizerAvailable) {
+        // When OEM firmware blocks Session 0, attach DSP effects directly to each MediaPlayer session
+        if (!sessionZeroSupported || (!_diagnostics.value.equalizerAvailable && activeEffectSessionId != mp.audioSessionId)) {
           reinitializeEffects(mp.audioSessionId)
         } else {
           reapplyLastProfile()
@@ -316,10 +513,12 @@ class Tat3020AudioEngine(private val context: Context) {
   }
 
   fun releaseEffects() {
+    runCatching { dynamicsProcessing?.release() }
     runCatching { equalizer?.release() }
     runCatching { bassBoost?.release() }
     runCatching { loudnessEnhancer?.release() }
     runCatching { virtualizer?.release() }
+    dynamicsProcessing = null
     equalizer = null
     bassBoost = null
     loudnessEnhancer = null
@@ -328,34 +527,52 @@ class Tat3020AudioEngine(private val context: Context) {
 
   fun refreshCallState(): Boolean {
     val active = detectSystemCallActive()
-    if (_isCallAudioActive.value != active) {
-      _isCallAudioActive.value = active
-      reapplyLastProfile()
-    }
+    handleCallStateTransition(active)
     return active
   }
 
-  fun setVolumePercent(percent: Int) {
+  private fun handleCallStateTransition(active: Boolean) {
+    val wasActive = _isCallAudioActive.value
+    if (wasActive == active) return
+
+    _isCallAudioActive.value = active
+    if (!active && pendingMediaStreamRestore) {
+      // Call ended: restore saved STREAM_MUSIC level if a deferred volume update occurred during call
+      applyStreamVolume(AudioManager.STREAM_MUSIC, savedVolumePercent.coerceAtMost(100))
+      pendingMediaStreamRestore = false
+    }
+    reapplyLastProfile()
+  }
+
+  /**
+   * Updates user target volume (0..150%).
+   * Only modifies Android stream volumes when [updateSystemStreams] is true, and never resets
+   * STREAM_MUSIC during an active call or when the user switches EQ/enhancements.
+   */
+  fun setVolumePercent(percent: Int, updateSystemStreams: Boolean = true) {
     val clamped = percent.coerceIn(0, 150)
+    savedVolumePercent = clamped
     val streamPercent = clamped.coerceAtMost(100)
 
-    applyStreamVolume(AudioManager.STREAM_MUSIC, streamPercent)
-    applyStreamVolume(AudioManager.STREAM_VOICE_CALL, streamPercent)
-
-    val le = loudnessEnhancer
-    if (le != null) {
-      runCatching {
-        if (clamped > 100) {
-          // Strict hearing-safety cap: +6 dB = 600 mB max
-          val gainMb = (((clamped - 100) / 50f) * 600f).roundToInt().coerceIn(0, 600)
-          le.setTargetGain(gainMb)
-          le.enabled = gainMb > 0
-        } else {
-          le.setTargetGain(0)
-          le.enabled = false
-        }
+    if (updateSystemStreams) {
+      if (_isCallAudioActive.value) {
+        applyStreamVolume(AudioManager.STREAM_VOICE_CALL, streamPercent)
+        pendingMediaStreamRestore = true
+      } else {
+        applyStreamVolume(AudioManager.STREAM_MUSIC, streamPercent)
+        pendingMediaStreamRestore = false
       }
     }
+
+    // Re-apply active DSP gain (inputGain on DynamicsProcessing or LoudnessEnhancer fallback)
+    // without disturbing EQ bands or resetting system volume.
+    applyActiveBoostAndProfile()
+  }
+
+  private fun currentUserBoostDb(isCallActive: Boolean): Float {
+    val boostRatio = ((savedVolumePercent - 100).coerceAtLeast(0)) / 50f
+    val rawDb = boostRatio * 6.0f // Strict hearing-safety cap: +6 dB max
+    return if (isCallActive) rawDb.coerceAtMost(2.5f) else rawDb
   }
 
   private fun applyStreamVolume(streamType: Int, percent: Int) {
@@ -388,8 +605,22 @@ class Tat3020AudioEngine(private val context: Context) {
     lastSpatialAudio = spatialAudioEnabled
 
     val callActive = detectSystemCallActive()
+    val stateChanged = _isCallAudioActive.value != callActive
     _isCallAudioActive.value = callActive
+    if (stateChanged && !callActive && pendingMediaStreamRestore) {
+      applyStreamVolume(AudioManager.STREAM_MUSIC, savedVolumePercent.coerceAtMost(100))
+      pendingMediaStreamRestore = false
+    }
 
+    applyActiveBoostAndProfile()
+  }
+
+  private fun reapplyLastProfile() {
+    applyActiveBoostAndProfile()
+  }
+
+  private fun applyActiveBoostAndProfile() {
+    val callActive = _isCallAudioActive.value
     val computed =
       AudioEqFormula.computeEffectiveProfile(
         mediaBandsMb = lastMediaBandsMb,
@@ -401,8 +632,25 @@ class Tat3020AudioEngine(private val context: Context) {
         spatialAudioEnabled = lastSpatialAudio,
       )
 
-    applyFiveBandLevelsInternal(computed.effectiveBandsMb)
-    setBassBoostStrengthInternal(computed.effectiveBassBoost)
+    val userBoostDb = currentUserBoostDb(callActive)
+    val dp = dynamicsProcessing
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dp != null) {
+      val appliedDp = applyDynamicsProcessingProfile(dp, computed, userBoostDb, callActive)
+      if (!appliedDp) {
+        // Recover once if HAL invalidated the AudioEffect during Bluetooth codec switching
+        reinitializeEffects(activeEffectSessionId)
+        return
+      }
+      // Keep legacy BassBoost/Loudness disabled when DynamicsProcessing handles them cleanly
+      setBassBoostStrengthInternal(0)
+      setLoudnessEnhancerGainInternal(0)
+    } else {
+      applyFiveBandLevelsInternal(computed.effectiveBandsMb)
+      setBassBoostStrengthInternal(computed.effectiveBassBoost)
+      val fallbackGainMb = (userBoostDb * 100f).roundToInt().coerceIn(0, 600)
+      setLoudnessEnhancerGainInternal(fallbackGainMb)
+    }
+
     setSpatialStrengthInternal(computed.effectiveSpatialEnabled)
 
     _diagnostics.update {
@@ -413,26 +661,141 @@ class Tat3020AudioEngine(private val context: Context) {
     }
   }
 
-  private fun reapplyLastProfile() {
-    val computed =
-      AudioEqFormula.computeEffectiveProfile(
-        mediaBandsMb = lastMediaBandsMb,
-        selectedPresetIndex = lastPresetIndex,
-        isCallActive = _isCallAudioActive.value,
-        requestedBassBoost = lastRequestedBassBoost,
-        hearingBoostEnabled = lastHearingBoost,
-        deEssEnabled = lastDeEss,
-        spatialAudioEnabled = lastSpatialAudio,
-      )
-    applyFiveBandLevelsInternal(computed.effectiveBandsMb)
-    setBassBoostStrengthInternal(computed.effectiveBassBoost)
-    setSpatialStrengthInternal(computed.effectiveSpatialEnabled)
-    _diagnostics.update {
-      it.copy(
-        activeAudioProfile = computed.profileMode,
-        blockedDanceDuringCall = computed.blockedDanceDuringCall,
-      )
-    }
+  @RequiresApi(Build.VERSION_CODES.P)
+  private fun applyDynamicsProcessingProfile(
+    dp: DynamicsProcessing,
+    computed: AudioEqFormula.ComputedAudioProfile,
+    userBoostDb: Float,
+    callActive: Boolean,
+  ): Boolean {
+    return runCatching {
+        val totalInputGainDb =
+          (computed.recommendedInputGainDb + userBoostDb).coerceIn(-3.5f, 7.5f)
+        dp.setInputGainAllChannelsTo(totalInputGainDb)
+
+        for (i in 0 until 5) {
+          dp.setPreEqBandAllChannelsTo(
+            i,
+            DynamicsProcessing.EqBand(true, EQ_CUTOFFS_HZ[i], computed.preEqBandsDb[i]),
+          )
+          dp.setPostEqBandAllChannelsTo(
+            i,
+            DynamicsProcessing.EqBand(true, EQ_CUTOFFS_HZ[i], computed.postEqBandsDb[i]),
+          )
+        }
+
+        // Band 0 (<= 250 Hz): Bass control — suppressed during calls, smooth punch in media
+        val lowBand =
+          if (callActive) {
+            DynamicsProcessing.MbcBand(
+              true,
+              MBC_CUTOFFS_HZ[0],
+              5f,
+              60f,
+              3.0f,
+              -24f,
+              6f,
+              -90f,
+              1.0f,
+              0f,
+              -2.0f,
+            )
+          } else {
+            val bassPunch = (computed.effectiveBassBoost / 1000f) * 1.2f
+            DynamicsProcessing.MbcBand(
+              true,
+              MBC_CUTOFFS_HZ[0],
+              8f,
+              90f,
+              1.6f,
+              -14f,
+              6f,
+              -90f,
+              1.0f,
+              0f,
+              bassPunch,
+            )
+          }
+
+        // Band 1 (250..3800 Hz): Vocal leveling & presence — tames fluctuations automatically on calls
+        val midBand =
+          if (callActive) {
+            DynamicsProcessing.MbcBand(
+              true,
+              MBC_CUTOFFS_HZ[1],
+              4f,
+              75f,
+              computed.voiceLevelingRatio,
+              -20f,
+              8f,
+              -90f,
+              1.0f,
+              0f,
+              if (lastHearingBoost) 2.0f else 1.2f,
+            )
+          } else {
+            DynamicsProcessing.MbcBand(
+              true,
+              MBC_CUTOFFS_HZ[1],
+              10f,
+              100f,
+              computed.voiceLevelingRatio,
+              -16f,
+              8f,
+              -90f,
+              1.0f,
+              0f,
+              if (lastHearingBoost) 1.2f else 0f,
+            )
+          }
+
+        // Band 2 (3800..20000 Hz): Highs + dynamic De-Esser when enabled
+        val highAttack = if (lastDeEss) 2.0f else 8f
+        val highRelease = if (lastDeEss) 45f else 80f
+        val highThreshold = if (lastDeEss) -19f else -15f
+        val highKnee = if (lastDeEss) 4f else 6f
+        val highPost =
+          when {
+            lastDeEss -> -0.5f
+            !callActive && computed.effectiveSpatialEnabled -> 0.8f
+            else -> 0f
+          }
+        val highBand =
+          DynamicsProcessing.MbcBand(
+            true,
+            MBC_CUTOFFS_HZ[2],
+            highAttack,
+            highRelease,
+            computed.deEssRatio,
+            highThreshold,
+            highKnee,
+            -90f,
+            1.0f,
+            0f,
+            highPost,
+          )
+
+        dp.setMbcBandAllChannelsTo(0, lowBand)
+        dp.setMbcBandAllChannelsTo(1, midBand)
+        dp.setMbcBandAllChannelsTo(2, highBand)
+
+        // Stereo-linked soft peak limiter prevents 0 dBFS digital clipping & harshness
+        dp.setLimiterAllChannelsTo(
+          DynamicsProcessing.Limiter(
+            true,
+            true,
+            0,
+            1.5f,
+            65f,
+            8.0f,
+            computed.limiterThresholdDb,
+            0.0f,
+          ),
+        )
+        dp.enabled = true
+        true
+      }
+      .getOrDefault(false)
   }
 
   private fun applyFiveBandLevelsInternal(fiveBandsMb: List<Int>) {
@@ -490,10 +853,20 @@ class Tat3020AudioEngine(private val context: Context) {
     }
   }
 
+  private fun setLoudnessEnhancerGainInternal(gainMb: Int) {
+    val le = loudnessEnhancer ?: return
+    val clamped = gainMb.coerceIn(0, 600)
+    runCatching {
+      le.setTargetGain(clamped)
+      le.enabled = clamped > 0
+    }
+  }
+
   private fun setSpatialStrengthInternal(enabled: Boolean) {
     val v = virtualizer ?: return
     runCatching {
-      v.setStrength(if (enabled) 700.toShort() else 0.toShort())
+      // Musical stereo width (520/1000) avoids hollow phase comb-filtering artifacts
+      v.setStrength(if (enabled) 520.toShort() else 0.toShort())
       v.enabled = enabled
     }
   }
@@ -518,11 +891,20 @@ class Tat3020AudioEngine(private val context: Context) {
 
   private fun detectSystemCallActive(): Boolean {
     val mode = runCatching { audioManager.mode }.getOrDefault(AudioManager.MODE_NORMAL)
-    val audioInCall =
-      mode == AudioManager.MODE_IN_CALL ||
-        mode == AudioManager.MODE_IN_COMMUNICATION ||
-        mode == AudioManager.MODE_RINGTONE
-    return audioInCall || isTelephonyCallActive()
+    return isCallAudioMode(mode) || isTelephonyCallActive()
+  }
+
+  private fun isCallAudioMode(mode: Int): Boolean {
+    val callScreening =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        mode == AudioManager.MODE_CALL_SCREENING
+      } else {
+        false
+      }
+    return mode == AudioManager.MODE_IN_CALL ||
+      mode == AudioManager.MODE_IN_COMMUNICATION ||
+      mode == AudioManager.MODE_RINGTONE ||
+      callScreening
   }
 
   @SuppressLint("MissingPermission")
@@ -548,5 +930,10 @@ class Tat3020AudioEngine(private val context: Context) {
       }
     }
     return 0
+  }
+
+  private companion object {
+    val EQ_CUTOFFS_HZ = floatArrayOf(120f, 460f, 1800f, 7000f, 20000f)
+    val MBC_CUTOFFS_HZ = floatArrayOf(250f, 3800f, 20000f)
   }
 }
