@@ -22,6 +22,7 @@ import androidx.core.content.ContextCompat
 import com.example.model.CallAudioRoute
 import com.example.model.ThemePreset
 import java.io.File
+import java.util.Locale
 
 data class PermissionStatusItem(
   val permission: String,
@@ -244,41 +245,78 @@ class DeviceActionsHelper(private val context: Context) {
 
   fun openMusicAppChooser(chooserTitle: String): Boolean {
     val pm = context.packageManager
-    val musicCategoryIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC)
-    val musicPlayerIntent = Intent(MediaStore.INTENT_ACTION_MUSIC_PLAYER)
-    val audioViewIntent = Intent(Intent.ACTION_VIEW).setType("audio/*")
-
     val candidateIntents = mutableListOf<Intent>()
     val seenPackages = mutableSetOf<String>()
 
-    fun collectActivities(baseIntent: Intent) {
-      val resolved = runCatching { pm.queryIntentActivities(baseIntent, 0) }.getOrDefault(emptyList())
-      for (info in resolved) {
-        val pkg = info.activityInfo?.packageName ?: continue
-        val cls = info.activityInfo?.name ?: continue
-        if (pkg == context.packageName) continue
-        if (seenPackages.add(pkg)) {
-          val target =
-            Intent(baseIntent).apply {
-              component = ComponentName(pkg, cls)
-              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-          candidateIntents.add(target)
-        }
+    fun addMusicPackage(pkg: String, fallbackActivityClass: String? = null, baseIntent: Intent? = null) {
+      if (pkg == context.packageName) return
+      if (!seenPackages.add(pkg)) return
+
+      val launchIntent = resolveLaunchComponentIntent(pm, pkg)
+      if (launchIntent != null) {
+        candidateIntents.add(launchIntent)
+        return
+      }
+
+      if (fallbackActivityClass != null && baseIntent != null) {
+        candidateIntents.add(
+          Intent(baseIntent).apply {
+            component = ComponentName(pkg, fallbackActivityClass)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          },
+        )
       }
     }
 
-    collectActivities(musicCategoryIntent)
-    collectActivities(musicPlayerIntent)
-    collectActivities(audioViewIntent)
+    fun collectFromQuery(queryIntent: Intent, filterUtilities: Boolean) {
+      val resolved = runCatching { pm.queryIntentActivities(queryIntent, 0) }.getOrDefault(emptyList())
+      for (info in resolved) {
+        val actInfo = info.activityInfo ?: continue
+        val pkg = actInfo.packageName ?: continue
+        if (pkg == context.packageName) continue
+        if (pkg in seenPackages) continue
 
-    val primaryTarget =
-      candidateIntents.firstOrNull()
-        ?: Intent(Intent.ACTION_MAIN).apply {
-          addCategory(Intent.CATEGORY_APP_MUSIC)
-          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (filterUtilities) {
+          val label = runCatching { info.loadLabel(pm).toString() }.getOrNull().orEmpty()
+          if (isLikelyNonPlayerUtility(pkg, label)) {
+            continue
+          }
         }
+        addMusicPackage(pkg, actInfo.name, queryIntent)
+      }
+    }
 
+    // 1. Standard dedicated music player intents
+    collectFromQuery(
+      Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC),
+      filterUtilities = true,
+    )
+    collectFromQuery(
+      Intent(MediaStore.INTENT_ACTION_MUSIC_PLAYER),
+      filterUtilities = true,
+    )
+    collectFromQuery(
+      Intent("android.intent.action.MUSIC_PLAYER"),
+      filterUtilities = true,
+    )
+
+    // 2. Installed known music & streaming apps declared in <queries> (Android 11+ / One UI)
+    for (knownPkg in KNOWN_MUSIC_PACKAGES) {
+      if (knownPkg in seenPackages) continue
+      val pkgQuery =
+        Intent(Intent.ACTION_MAIN)
+          .addCategory(Intent.CATEGORY_LAUNCHER)
+          .setPackage(knownPkg)
+      collectFromQuery(pkgQuery, filterUtilities = false)
+    }
+
+    // 3. Other genuine audio players declaring ACTION_VIEW audio/* (strictly excluding Termux, AudioLab, editors, recorders, file managers)
+    collectFromQuery(
+      Intent(Intent.ACTION_VIEW).setType("audio/*"),
+      filterUtilities = true,
+    )
+
+    val primaryTarget = candidateIntents.firstOrNull() ?: return false
     val chooser =
       Intent.createChooser(primaryTarget, chooserTitle).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -287,6 +325,32 @@ class DeviceActionsHelper(private val context: Context) {
         }
       }
     return runCatching { context.startActivity(chooser); true }.getOrDefault(false)
+  }
+
+  private fun resolveLaunchComponentIntent(pm: PackageManager, pkg: String): Intent? {
+    val launcherQuery =
+      Intent(Intent.ACTION_MAIN)
+        .addCategory(Intent.CATEGORY_LAUNCHER)
+        .setPackage(pkg)
+    val actInfo =
+      runCatching { pm.queryIntentActivities(launcherQuery, 0) }
+        .getOrNull()
+        ?.firstOrNull()
+        ?.activityInfo
+    if (actInfo != null) {
+      return Intent(Intent.ACTION_MAIN).apply {
+        addCategory(Intent.CATEGORY_LAUNCHER)
+        component = ComponentName(actInfo.packageName, actInfo.name)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+      }
+    }
+    val fallback = runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull()
+    if (fallback?.component != null) {
+      return Intent(fallback).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+      }
+    }
+    return null
   }
 
   fun openMapsAt(lat: Double, lon: Double): Boolean {
@@ -363,5 +427,103 @@ class DeviceActionsHelper(private val context: Context) {
           )
         }
       }
+  }
+
+  companion object {
+    val KNOWN_MUSIC_PACKAGES: List<String> =
+      listOf(
+        "com.sec.android.app.music",
+        "com.spotify.music",
+        "com.google.android.apps.youtube.music",
+        "com.apple.android.music",
+        "com.amazon.mp3",
+        "com.soundcloud.android",
+        "com.anghami",
+        "deezer.android.app",
+        "com.aspiro.tidal",
+        "org.videolan.vlc",
+        "com.maxmpz.audioplayer",
+        "in.krosbits.musicolet",
+        "com.aimp.player",
+        "com.rhmsoft.pulsar",
+        "com.rhmsoft.pulsar.pro",
+        "com.piyush.music",
+        "code.name.monkey.retromusic",
+        "com.dywx.larkplayer",
+        "com.miui.player",
+        "com.oppo.music",
+        "com.sonyericsson.music",
+        "com.foobar2000.foobar2000",
+        "com.neutroncode.mp",
+        "com.extreamsd.usbaudioplayerpro",
+        "com.jetappfactory.jetaudio",
+        "com.jetappfactory.jetaudioplus",
+        "com.musicplayer.blackplayerfree",
+        "com.kodarkooperativet.blackplayerex",
+        "com.yandex.music",
+        "com.pandora.android",
+        "com.bandcamp.android",
+        "tv.plex.labs.plexamp",
+        "com.plexapp.android",
+        "tunein.player",
+        "com.google.android.music",
+      )
+
+    private val EXCLUDED_PACKAGE_TOKENS =
+      listOf(
+        "termux",
+        "audiolab",
+        "hitrolab",
+        "audioeditor",
+        "soundeditor",
+        "waveeditor",
+        "ringtone",
+        "cutter",
+        "voicenote",
+        "voicerecorder",
+        "soundrecorder",
+        "audiorecorder",
+        "myfiles",
+        "documentsui",
+        "filemanager",
+        "solidexplorer",
+        "mixplorer",
+        "whatsapp",
+        "telegram",
+        "discord",
+        "slack",
+        "viber",
+        "bluetooth",
+        "chrome",
+        "browser",
+        "packageinstaller",
+      )
+
+    private val EXCLUDED_LABEL_TOKENS =
+      listOf(
+        "termux",
+        "audiolab",
+        "ringtone",
+        "cutter",
+        "trimmer",
+        "audio editor",
+        "sound recorder",
+        "voice recorder",
+        "my files",
+        "file manager",
+      )
+
+    fun isLikelyNonPlayerUtility(packageName: String, appLabel: String = ""): Boolean {
+      val pkgLower = packageName.lowercase(Locale.US)
+      if (pkgLower in KNOWN_MUSIC_PACKAGES) return false
+      if (EXCLUDED_PACKAGE_TOKENS.any { token -> pkgLower.contains(token) }) {
+        return true
+      }
+      val labelLower = appLabel.lowercase(Locale.US)
+      if (labelLower.isNotBlank() && EXCLUDED_LABEL_TOKENS.any { token -> labelLower.contains(token) }) {
+        return true
+      }
+      return false
+    }
   }
 }

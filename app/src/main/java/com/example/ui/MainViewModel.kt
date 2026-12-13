@@ -219,7 +219,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun openMusicApp() {
     if (!actions.openMusicAppChooser(currentStrings().musicChooserTitle)) {
-      showToast(currentStrings().msgAppNotFound)
+      showToast(currentStrings().msgNoMusicAppFound)
     }
   }
 

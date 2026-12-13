@@ -657,40 +657,89 @@ fun MusicSourceDialog(
           fontWeight = FontWeight.ExtraBold,
           fontSize = 18.sp,
         )
-        Text(
-          text = strings.filesBrowseHint,
-          color = palette.textSecondary,
-          fontSize = 12.sp,
-        )
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
+
+        // Primary action: Pick local audio files directly via SAF (OpenDocument)
+        Box(
+          modifier =
+            Modifier.fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .clip(RoundedCornerShape(18.dp))
+              .background(palette.spectralBrush)
+              .border(1.2.dp, Color.White.copy(alpha = 0.50f), RoundedCornerShape(18.dp))
+              .clickable {
+                onDismiss()
+                onChooseFiles()
+              }
+              .padding(horizontal = 16.dp, vertical = 14.dp)
+              .testTag("music_chooser_files_button"),
         ) {
-          Button(
-            onClick = {
-              onDismiss()
-              onChooseMusicApp()
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = palette.themeStep1),
-            modifier = Modifier.weight(1f).height(56.dp).testTag("music_chooser_apps_button"),
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Icon(Icons.Rounded.LibraryMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(strings.chooseAppBtn, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-          }
-          Button(
-            onClick = {
-              onDismiss()
-              onChooseFiles()
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = palette.themeStep3),
-            modifier = Modifier.weight(1f).height(56.dp).testTag("music_chooser_files_button"),
-          ) {
-            Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(strings.pickAudioBtn, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(
+              imageVector = Icons.Rounded.FolderOpen,
+              contentDescription = strings.pickAudioBtn,
+              tint = Color.White,
+              modifier = Modifier.size(26.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = strings.pickAudioBtn,
+                color = Color.White,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Spacer(Modifier.height(2.dp))
+              Text(
+                text = strings.filesBrowseHint,
+                color = Color.White.copy(alpha = 0.88f),
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
           }
         }
+
+        // Secondary action: Installed music players chooser
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(52.dp)
+              .minimumInteractiveComponentSize()
+              .clip(RoundedCornerShape(16.dp))
+              .background(palette.gaugeTrack)
+              .border(1.dp, palette.rimLight, RoundedCornerShape(16.dp))
+              .clickable {
+                onDismiss()
+                onChooseMusicApp()
+              }
+              .padding(horizontal = 16.dp)
+              .testTag("music_chooser_apps_button"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.LibraryMusic,
+            contentDescription = strings.chooseAppBtn,
+            tint = palette.accentSecondary,
+            modifier = Modifier.size(20.dp),
+          )
+          Spacer(Modifier.width(8.dp))
+          Text(
+            text = strings.chooseAppBtn,
+            color = palette.textPrimary,
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
           TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text(strings.close) }
         }

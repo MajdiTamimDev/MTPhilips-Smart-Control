@@ -167,6 +167,7 @@ data class AppStrings(
   val msgEqReset: String,
   val msgIconUpdated: String,
   val msgAppNotFound: String,
+  val msgNoMusicAppFound: String,
   val msgLogCopied: String,
   val aboutExactText: String,
 )
@@ -327,6 +328,7 @@ private val EnglishStrings =
     msgEqReset = "Equalizer reset to Normal",
     msgIconUpdated = "Launcher icon updated (home screen may refresh shortly)",
     msgAppNotFound = "System app not available",
+    msgNoMusicAppFound = "No music player app found — use Files to play local audio",
     msgLogCopied = "Log copied to clipboard",
     aboutExactText = "Philips Smart Control / V1.0 Build 0.1 / Development : Majdi Tamim / MTProducts ©️2027",
   )
@@ -487,6 +489,7 @@ private val ArabicStrings =
     msgEqReset = "تمت إعادة المعادل إلى الوضع العادي",
     msgIconUpdated = "تم تغيير أيقونة التطبيق (قد يتحدث الشاشة الرئيسية خلال لحظات)",
     msgAppNotFound = "التطبيق غير متوفر على الجهاز",
+    msgNoMusicAppFound = "لم يتم العثور على مشغل موسيقى — اختر الملفات (Files) لتشغيل الصوتيات",
     msgLogCopied = "تم نسخ السجل للحافظة",
     aboutExactText = "Philips Smart Control / V1.0 Build 0.1 / Development : Majdi Tamim / MTProducts ©️2027",
   )
