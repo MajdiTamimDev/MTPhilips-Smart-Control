@@ -24,7 +24,6 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import com.example.data.AppPreferencesRepository
 import com.example.model.AncMode
-import com.example.model.BatteryState
 import com.example.model.BleConnectionState
 import com.example.model.BleDiagnostics
 import com.example.model.HexDirection
@@ -97,9 +96,6 @@ class Tat3020BleManager(
 
   private val _activeTransport = MutableStateFlow(TransportType.NONE)
   val activeTransport: StateFlow<TransportType> = _activeTransport.asStateFlow()
-
-  private val _batteryState = MutableStateFlow(BatteryState())
-  val batteryState: StateFlow<BatteryState> = _batteryState.asStateFlow()
 
   private val _ancMode = MutableStateFlow(AncMode.UNKNOWN)
   val ancMode: StateFlow<AncMode> = _ancMode.asStateFlow()
@@ -303,7 +299,6 @@ class Tat3020BleManager(
         serviceFound = false,
         notificationsEnabled = false,
         packetCount = it.packetCount,
-        batteryParsed = it.batteryParsed,
         ancResponseSeen = it.ancResponseSeen,
         mtu = 512,
         deviceAddress = device.address,
@@ -608,7 +603,6 @@ class Tat3020BleManager(
         serviceFound = false,
         notificationsEnabled = false,
         packetCount = it.packetCount,
-        batteryParsed = it.batteryParsed,
         ancResponseSeen = it.ancResponseSeen,
         mtu = 23,
         deviceAddress = device.address,
@@ -844,10 +838,6 @@ class Tat3020BleManager(
         )
       }
       val effect = RcspProtocol.inspectFrame(frame)
-      if (effect.battery != null && effect.batteryParsed) {
-        _batteryState.value = effect.battery
-        _diagnostics.update { it.copy(batteryParsed = true) }
-      }
       if (effect.ancResponseSeen) {
         _diagnostics.update { it.copy(ancResponseSeen = true) }
       }
@@ -909,7 +899,6 @@ class Tat3020BleManager(
       _ancMode.value = AncMode.UNKNOWN
       _gameMode.value = false
       _ringState.value = false
-      _batteryState.value = BatteryState()
       _diagnostics.update {
         it.copy(
           activeTransport = TransportType.NONE,
@@ -939,7 +928,6 @@ class Tat3020BleManager(
       _ancMode.value = AncMode.UNKNOWN
       _gameMode.value = false
       _ringState.value = false
-      _batteryState.value = BatteryState()
       _diagnostics.update {
         it.copy(
           activeTransport = TransportType.NONE,

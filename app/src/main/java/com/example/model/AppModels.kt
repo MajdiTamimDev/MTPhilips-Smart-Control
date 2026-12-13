@@ -6,6 +6,8 @@ enum class DisplayMode { SYSTEM, DARK, LIGHT }
 
 enum class RefreshRateOption { AUTO, HZ_120, HZ_60 }
 
+enum class UiSkin { CURRENT_APP, SPECTRAL_GLOSSY }
+
 enum class AppTab { CALLS, MEDIA }
 
 enum class CallAudioRoute { BLUETOOTH, EARPIECE, SPEAKER }
@@ -26,15 +28,6 @@ enum class AncMode {
   TRANSPARENCY,
 }
 
-data class BatteryState(
-  val leftPercent: Int? = null,
-  val rightPercent: Int? = null,
-  val casePercent: Int? = null,
-  val leftCharging: Boolean = false,
-  val rightCharging: Boolean = false,
-  val caseCharging: Boolean = false,
-)
-
 enum class TransportType { NONE, SPP, BLE }
 
 data class BleDiagnostics(
@@ -42,7 +35,6 @@ data class BleDiagnostics(
   val serviceFound: Boolean = false,
   val notificationsEnabled: Boolean = false,
   val packetCount: Int = 0,
-  val batteryParsed: Boolean = false,
   val ancResponseSeen: Boolean = false,
   val mtu: Int = 23,
   val deviceAddress: String = "--",
@@ -141,6 +133,7 @@ enum class ThemePreset(
 }
 
 data class UserPreferences(
+  val uiSkin: UiSkin = UiSkin.SPECTRAL_GLOSSY,
   val language: AppLanguage = AppLanguage.SYSTEM,
   val displayMode: DisplayMode = DisplayMode.SYSTEM,
   val refreshRate: RefreshRateOption = RefreshRateOption.AUTO,
@@ -160,7 +153,7 @@ data class UserPreferences(
   val rightTouchEnabled: Boolean = true,
   val savedLocation: SavedLocation? = null,
   val volumePercent: Int = 70,
-  // 0..5 = Philips presets (Normal, Rock, Pop, Jazz, Classic, Dance), 6..11 = Custom Slots 1..6, -1 = Manual/Device
+  // 0..5 = Philips presets (Normal, Rock, Pop, Jazz, Classic, Dance), 6..11 = Custom Slots 1..6, -1 = Manual
   val eqPresetIndex: Int = 0,
   val eqBandLevelsMillibels: List<Int> = listOf(0, 0, 0, 0, 0),
   val bassBoostStrength: Int = 0,

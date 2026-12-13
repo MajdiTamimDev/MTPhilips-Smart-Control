@@ -216,6 +216,7 @@ fun EqualizerDialog(
   onRenameCustomSlot: (Int, String) -> Unit,
   onSetEqBand: (Int, Int) -> Unit,
   onSetBassBoost: (Int) -> Unit,
+  onResetEq: () -> Unit,
   onDismiss: () -> Unit,
 ) {
   val palette = LocalGlossyPalette.current
@@ -483,7 +484,15 @@ fun EqualizerDialog(
           )
         }
 
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          OutlinedButton(
+            onClick = onResetEq,
+            modifier = Modifier.height(40.dp).testTag("eq_dialog_reset_button"),
+          ) { Text(strings.eqResetBtn, fontWeight = FontWeight.Bold) }
           TextButton(onClick = onDismiss, modifier = Modifier.height(40.dp)) { Text(strings.close) }
         }
       }

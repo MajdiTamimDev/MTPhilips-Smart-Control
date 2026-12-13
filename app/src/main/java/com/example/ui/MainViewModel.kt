@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.net.Uri
 import android.view.KeyEvent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,7 +13,6 @@ import com.example.model.AncMode
 import com.example.model.AppLanguage
 import com.example.model.AppTab
 import com.example.model.AudioDiagnostics
-import com.example.model.BatteryState
 import com.example.model.BleConnectionState
 import com.example.model.BleDiagnostics
 import com.example.model.CallAudioRoute
@@ -22,6 +22,7 @@ import com.example.model.RefreshRateOption
 import com.example.model.SavedLocation
 import com.example.model.ThemePreset
 import com.example.model.TransportType
+import com.example.model.UiSkin
 import com.example.model.UserPreferences
 import com.example.system.PermissionStatusItem
 import com.example.ui.i18n.resolveStrings
@@ -41,12 +42,12 @@ data class HardwareCheckReport(
   val rcspServiceFound: Boolean = false,
   val notificationsEnabled: Boolean = false,
   val packetsReceived: Boolean = false,
-  val batteryParsed: Boolean = false,
   val equalizerOk: Boolean = false,
   val bassBoostOk: Boolean = false,
   val loudnessBoostOk: Boolean = false,
   val virtualizerOk: Boolean = false,
-  val callAndLocationPermOk: Boolean = false,
+  val locationPermOk: Boolean = false,
+  val callPermOk: Boolean = false,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -65,7 +66,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   val connectionState: StateFlow<BleConnectionState> = ble.connectionState
   val activeTransport: StateFlow<TransportType> = ble.activeTransport
-  val batteryState: StateFlow<BatteryState> = ble.batteryState
   val ancMode: StateFlow<AncMode> = ble.ancMode
   val gameMode: StateFlow<Boolean> = ble.gameMode
   val ringState: StateFlow<Boolean> = ble.ringState
@@ -75,6 +75,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val audioDiagnostics: StateFlow<AudioDiagnostics> = audio.diagnostics
   val isMicMuted: StateFlow<Boolean> = audio.isMicMuted
   val isCallAudioActive: StateFlow<Boolean> = audio.isCallAudioActive
+  val localTrackTitle: StateFlow<String?> = audio.localTrackTitle
+  val isLocalPlaying: StateFlow<Boolean> = audio.isLocalPlaying
 
   private val _currentTab = MutableStateFlow(AppTab.CALLS)
   val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
@@ -116,6 +118,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         delay(2_000L)
       }
     }
+  }
+
+  override fun onCleared() {
+    super.onCleared()
+    audio.stopLocalAudio()
   }
 
   private fun currentStrings() = resolveStrings(preferences.value.language)
@@ -191,10 +198,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     audio.refreshCallState()
   }
 
-  // Media & Audio actions
+  // Media & Local Audio actions
+  fun onLocalAudioPicked(uri: Uri) {
+    if (!audio.playLocalAudioUri(uri)) {
+      showToast(currentStrings().msgAppNotFound)
+    } else {
+      refreshHardwareCheck()
+    }
+  }
+
   fun sendPrevTrack() = actions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
 
-  fun sendPlayPause() = actions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+  fun sendPlayPause() {
+    if (!audio.toggleLocalPlayPause()) {
+      actions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+    }
+  }
 
   fun sendNextTrack() = actions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
 
@@ -228,6 +247,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       prefsRepo.saveAudioSettings(p.volumePercent, index, preset.bandsMb, p.bassBoostStrength)
     }
+  }
+
+  fun resetEqualizer() {
+    val flat = EqPresetsCatalog.philipsPresets[0].bandsMb
+    val p = preferences.value
+    audio.applyAudioProfile(
+      mediaBandsMb = flat,
+      selectedPresetIndex = 0,
+      bassBoostStrength = 0,
+      hearingBoostEnabled = p.hearingBoostEnabled,
+      deEssEnabled = p.deEssEnabled,
+      spatialAudioEnabled = p.spatialAudioEnabled,
+    )
+    viewModelScope.launch {
+      prefsRepo.saveAudioSettings(p.volumePercent, 0, flat, 0)
+    }
+    showToast(currentStrings().msgEqReset)
   }
 
   fun selectCustomSlotPreset(slotIndex: Int) {
@@ -497,6 +533,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   // Settings actions
+  fun setUiSkin(skin: UiSkin) {
+    viewModelScope.launch { prefsRepo.setUiSkin(skin) }
+  }
+
   fun setLanguage(lang: AppLanguage) {
     viewModelScope.launch { prefsRepo.setLanguage(lang) }
   }
@@ -552,12 +592,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         rcspServiceFound = isSpp || bleDiag.serviceFound,
         notificationsEnabled = isSpp || bleDiag.notificationsEnabled,
         packetsReceived = bleDiag.packetCount > 0,
-        batteryParsed = bleDiag.batteryParsed,
         equalizerOk = audDiag.equalizerAvailable,
         bassBoostOk = audDiag.bassBoostAvailable,
         loudnessBoostOk = audDiag.loudnessEnhancerAvailable,
         virtualizerOk = audDiag.virtualizerAvailable,
-        callAndLocationPermOk = actions.hasCallControlPermission() && actions.hasLocationPermission(),
+        locationPermOk = actions.hasLocationPermission(),
+        callPermOk = actions.hasCallControlPermission(),
       )
 
     _permissionStatuses.value =

@@ -3,7 +3,6 @@ package com.example.ui.components
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -19,14 +18,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -44,8 +40,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -55,9 +49,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.UiSkin
 import com.example.ui.theme.LocalGlossyPalette
 import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.sin
 
 @Composable
@@ -70,19 +64,24 @@ fun GlossyCard(
   content: @Composable BoxScope.() -> Unit,
 ) {
   val palette = LocalGlossyPalette.current
-  val shape = RoundedCornerShape(cornerRadius)
+  val isClassic = palette.uiSkin == UiSkin.CURRENT_APP
+  val effectiveRadius = if (isClassic) minOf(cornerRadius, 18.dp) else cornerRadius
+  val shape = RoundedCornerShape(effectiveRadius)
+
   val topColor =
-    if (accentTint != null) lerp(palette.cardTop, accentTint, 0.28f) else palette.cardTop
+    if (accentTint != null) lerp(palette.cardTop, accentTint, if (isClassic) 0.14f else 0.30f)
+    else palette.cardTop
   val bottomColor =
-    if (accentTint != null) lerp(palette.cardBottom, accentTint, 0.14f) else palette.cardBottom
-  val shadow = accentTint?.copy(alpha = 0.45f) ?: palette.shadowColor
+    if (accentTint != null) lerp(palette.cardBottom, accentTint, if (isClassic) 0.08f else 0.15f)
+    else palette.cardBottom
+  val shadow = accentTint?.copy(alpha = if (isClassic) 0.25f else 0.48f) ?: palette.shadowColor
 
   val interactionSource = remember { MutableInteractionSource() }
   val baseModifier =
     modifier
       .then(if (testTagName != null) Modifier.testTag(testTagName) else Modifier)
       .shadow(
-        elevation = 10.dp,
+        elevation = if (isClassic) 4.dp else 11.dp,
         shape = shape,
         ambientColor = shadow,
         spotColor = shadow,
@@ -92,27 +91,42 @@ fun GlossyCard(
       .border(
         width = 1.dp,
         brush =
-          Brush.linearGradient(
-            colors =
+          if (isClassic) {
+            Brush.verticalGradient(
               listOf(
-                palette.rimLight.copy(alpha = 0.45f),
-                palette.rimLight.copy(alpha = 0.08f),
+                accentTint?.copy(alpha = 0.45f) ?: palette.rimLight,
+                accentTint?.copy(alpha = 0.25f) ?: palette.rimLight.copy(alpha = 0.7f),
               ),
-          ),
+            )
+          } else {
+            Brush.linearGradient(
+              colors =
+                listOf(
+                  palette.rimLight.copy(alpha = 0.55f),
+                  palette.rimLight.copy(alpha = 0.10f),
+                ),
+            )
+          },
         shape = shape,
       )
-      .drawBehind {
-        // Subtle 3D glossy top highlight sheen
-        drawRoundRect(
-          brush =
-            Brush.verticalGradient(
-              colors = listOf(palette.topSpecular, Color.Transparent),
-              startY = 0f,
-              endY = size.height * 0.36f,
-            ),
-          cornerRadius = CornerRadius(cornerRadius.toPx(), cornerRadius.toPx()),
-        )
-      }
+      .then(
+        if (!isClassic) {
+          Modifier.drawBehind {
+            // 3D Spectral glossy top highlight sheen
+            drawRoundRect(
+              brush =
+                Brush.verticalGradient(
+                  colors = listOf(palette.topSpecular, Color.Transparent),
+                  startY = 0f,
+                  endY = size.height * 0.38f,
+                ),
+              cornerRadius = CornerRadius(effectiveRadius.toPx(), effectiveRadius.toPx()),
+            )
+          }
+        } else {
+          Modifier
+        },
+      )
       .then(
         if (onClick != null) {
           Modifier.minimumInteractiveComponentSize().clickable(
@@ -141,46 +155,66 @@ fun GlossyBigButton(
   contentColor: Color = Color.White,
   horizontalLayout: Boolean = false,
 ) {
-  val shape = RoundedCornerShape(24.dp)
+  val palette = LocalGlossyPalette.current
+  val isClassic = palette.uiSkin == UiSkin.CURRENT_APP
+  val shape = RoundedCornerShape(if (isClassic) 16.dp else 24.dp)
   val interactionSource = remember { MutableInteractionSource() }
+
+  val fillBrush =
+    if (isClassic) {
+      Brush.verticalGradient(listOf(gradientTop, lerp(gradientTop, gradientBottom, 0.45f)))
+    } else {
+      Brush.verticalGradient(listOf(gradientTop, gradientBottom))
+    }
+
   Box(
     modifier =
       modifier
         .testTag(testTagName)
         .minimumInteractiveComponentSize()
         .shadow(
-          elevation = 12.dp,
+          elevation = if (isClassic) 4.dp else 12.dp,
           shape = shape,
-          ambientColor = gradientTop.copy(alpha = 0.55f),
-          spotColor = gradientTop.copy(alpha = 0.55f),
+          ambientColor = gradientTop.copy(alpha = if (isClassic) 0.28f else 0.55f),
+          spotColor = gradientTop.copy(alpha = if (isClassic) 0.28f else 0.55f),
         )
         .clip(shape)
-        .background(Brush.verticalGradient(listOf(gradientTop, gradientBottom)))
+        .background(fillBrush)
         .border(
-          width = 1.2.dp,
+          width = if (isClassic) 1.dp else 1.2.dp,
           brush =
-            Brush.verticalGradient(
-              listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.12f)),
-            ),
+            if (isClassic) {
+              Brush.verticalGradient(listOf(palette.rimLight, palette.rimLight.copy(alpha = 0.6f)))
+            } else {
+              Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = 0.58f), Color.White.copy(alpha = 0.14f)),
+              )
+            },
           shape = shape,
         )
-        .drawBehind {
-          drawRect(
-            brush =
-              Brush.verticalGradient(
-                colors = listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
-                startY = 0f,
-                endY = size.height * 0.45f,
-              ),
-          )
-        }
+        .then(
+          if (!isClassic) {
+            Modifier.drawBehind {
+              drawRect(
+                brush =
+                  Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
+                    startY = 0f,
+                    endY = size.height * 0.45f,
+                  ),
+              )
+            }
+          } else {
+            Modifier
+          },
+        )
         .clickable(
           interactionSource = interactionSource,
           indication = ripple(bounded = true, color = Color.White),
           role = Role.Button,
           onClick = onClick,
         )
-        .padding(horizontal = 12.dp, vertical = 10.dp),
+        .padding(horizontal = 10.dp, vertical = 8.dp),
     contentAlignment = Alignment.Center,
   ) {
     if (horizontalLayout) {
@@ -192,14 +226,14 @@ fun GlossyBigButton(
           imageVector = icon,
           contentDescription = label,
           tint = contentColor,
-          modifier = Modifier.size(26.dp),
+          modifier = Modifier.size(24.dp),
         )
         Spacer(Modifier.width(8.dp))
         Text(
           text = label,
           color = contentColor,
           fontWeight = FontWeight.Bold,
-          fontSize = 16.sp,
+          fontSize = 15.sp,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -213,136 +247,14 @@ fun GlossyBigButton(
           imageVector = icon,
           contentDescription = label,
           tint = contentColor,
-          modifier = Modifier.size(32.dp),
+          modifier = Modifier.size(30.dp),
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(5.dp))
         Text(
           text = label,
           color = contentColor,
           fontWeight = FontWeight.Bold,
-          fontSize = 15.sp,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-    }
-  }
-}
-
-@Composable
-fun CarDialGauge(
-  label: String,
-  percent: Int?,
-  isCharging: Boolean,
-  modifier: Modifier = Modifier,
-) {
-  val palette = LocalGlossyPalette.current
-  val isLow = percent != null && percent <= 20
-  val activeColor =
-    when {
-      isLow -> palette.danger
-      isCharging -> palette.success
-      else -> palette.accentSecondary
-    }
-  val targetFraction = (percent?.coerceIn(0, 100) ?: 0) / 100f
-  val animatedFraction by
-    animateFloatAsState(
-      targetValue = targetFraction,
-      animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
-      label = "dialSweep",
-    )
-
-  GlossyCard(
-    modifier = modifier,
-    cornerRadius = 22.dp,
-    accentTint = if (isLow) palette.danger else null,
-  ) {
-    Box(modifier = Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
-      Canvas(modifier = Modifier.fillMaxSize()) {
-        val diameter = minOf(size.width, size.height) * 0.84f
-        val strokePx = (diameter * 0.11f).coerceAtLeast(6.dp.toPx())
-        val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f + 2.dp.toPx())
-        val arcSize = Size(diameter, diameter)
-
-        // Track arc (240 degrees car-speedometer style)
-        drawArc(
-          color = palette.gaugeTrack,
-          startAngle = 150f,
-          sweepAngle = 240f,
-          useCenter = false,
-          topLeft = topLeft,
-          size = arcSize,
-          style = Stroke(width = strokePx, cap = StrokeCap.Round),
-        )
-
-        // Tick marks
-        val radius = diameter / 2f
-        val center = Offset(topLeft.x + radius, topLeft.y + radius)
-        for (i in 0..8) {
-          val angleDeg = 150f + (240f / 8f) * i
-          val rad = angleDeg * (PI / 180.0)
-          val innerR = radius - strokePx * 0.95f
-          val outerR = radius - strokePx * 0.55f
-          drawLine(
-            color = palette.textSecondary.copy(alpha = 0.35f),
-            start =
-              Offset(
-                center.x + (innerR * cos(rad)).toFloat(),
-                center.y + (innerR * sin(rad)).toFloat(),
-              ),
-            end =
-              Offset(
-                center.x + (outerR * cos(rad)).toFloat(),
-                center.y + (outerR * sin(rad)).toFloat(),
-              ),
-            strokeWidth = 1.5.dp.toPx(),
-            cap = StrokeCap.Round,
-          )
-        }
-
-        // Active sweep arc
-        if (percent != null && animatedFraction > 0f) {
-          val sweep = 240f * animatedFraction
-          drawArc(
-            brush =
-              Brush.sweepGradient(
-                colors = listOf(palette.accentPrimary, activeColor, activeColor),
-                center = center,
-              ),
-            startAngle = 150f,
-            sweepAngle = sweep,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = Stroke(width = strokePx, cap = StrokeCap.Round),
-          )
-        }
-      }
-
-      Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-      ) {
-        if (isCharging) {
-          Icon(
-            imageVector = Icons.Rounded.Bolt,
-            contentDescription = label,
-            tint = palette.success,
-            modifier = Modifier.size(16.dp),
-          )
-        }
-        Text(
-          text = if (percent != null) "$percent%" else "--%",
-          color = if (isLow) palette.danger else palette.textPrimary,
-          fontWeight = FontWeight.ExtraBold,
-          fontSize = 18.sp,
-          maxLines = 1,
-        )
-        Text(
-          text = label,
-          color = palette.textSecondary,
-          fontWeight = FontWeight.SemiBold,
-          fontSize = 11.sp,
+          fontSize = 14.sp,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -370,8 +282,8 @@ fun AnimatedAudioVisualizer(
       label = "phase",
     )
 
-  GlossyCard(modifier = modifier, cornerRadius = 22.dp) {
-    Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+  GlossyCard(modifier = modifier, cornerRadius = 20.dp) {
+    Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
       val barCount = 18
       val gap = size.width / (barCount * 2f)
       val barWidth = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(3.dp.toPx())

@@ -4,12 +4,16 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
+import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 import com.example.model.AudioDiagnostics
@@ -121,6 +125,8 @@ class Tat3020AudioEngine(private val context: Context) {
   private var bassBoost: BassBoost? = null
   private var loudnessEnhancer: LoudnessEnhancer? = null
   private var virtualizer: Virtualizer? = null
+  private var mediaPlayer: MediaPlayer? = null
+  private var activeEffectSessionId: Int = 0
 
   private val _diagnostics = MutableStateFlow(AudioDiagnostics())
   val diagnostics: StateFlow<AudioDiagnostics> = _diagnostics.asStateFlow()
@@ -130,6 +136,12 @@ class Tat3020AudioEngine(private val context: Context) {
 
   private val _isCallAudioActive = MutableStateFlow(detectSystemCallActive())
   val isCallAudioActive: StateFlow<Boolean> = _isCallAudioActive.asStateFlow()
+
+  private val _localTrackTitle = MutableStateFlow<String?>(null)
+  val localTrackTitle: StateFlow<String?> = _localTrackTitle.asStateFlow()
+
+  private val _isLocalPlaying = MutableStateFlow(false)
+  val isLocalPlaying: StateFlow<Boolean> = _isLocalPlaying.asStateFlow()
 
   private var lastMediaBandsMb: List<Int> = listOf(0, 0, 0, 0, 0)
   private var lastPresetIndex: Int = 0
@@ -156,7 +168,7 @@ class Tat3020AudioEngine(private val context: Context) {
     }
 
   init {
-    reinitializeEffects()
+    reinitializeEffects(sessionId = 0)
     val listener = modeChangedListener
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && listener is AudioManager.OnModeChangedListener) {
       runCatching {
@@ -165,8 +177,9 @@ class Tat3020AudioEngine(private val context: Context) {
     }
   }
 
-  fun reinitializeEffects() {
+  fun reinitializeEffects(sessionId: Int = activeEffectSessionId) {
     releaseEffects()
+    activeEffectSessionId = sessionId
     val errors = mutableListOf<String>()
 
     var eqAvailable = false
@@ -175,7 +188,7 @@ class Tat3020AudioEngine(private val context: Context) {
     val devicePresets = mutableListOf<String>()
 
     runCatching {
-        val eq = Equalizer(0, 0)
+        val eq = Equalizer(0, sessionId)
         eq.enabled = true
         equalizer = eq
         eqAvailable = true
@@ -191,7 +204,7 @@ class Tat3020AudioEngine(private val context: Context) {
 
     var bassAvailable = false
     runCatching {
-        val bb = BassBoost(0, 0)
+        val bb = BassBoost(0, sessionId)
         bb.enabled = false
         bassBoost = bb
         bassAvailable = bb.strengthSupported
@@ -200,7 +213,7 @@ class Tat3020AudioEngine(private val context: Context) {
 
     var loudAvailable = false
     runCatching {
-        val le = LoudnessEnhancer(0)
+        val le = LoudnessEnhancer(sessionId)
         le.enabled = false
         loudnessEnhancer = le
         loudAvailable = true
@@ -211,7 +224,7 @@ class Tat3020AudioEngine(private val context: Context) {
 
     var virtAvailable = false
     runCatching {
-        val v = Virtualizer(0, 0)
+        val v = Virtualizer(0, sessionId)
         v.enabled = false
         virtualizer = v
         virtAvailable = v.strengthSupported
@@ -233,6 +246,73 @@ class Tat3020AudioEngine(private val context: Context) {
       )
     }
     reapplyLastProfile()
+  }
+
+  fun playLocalAudioUri(uri: Uri, displayName: String? = null): Boolean {
+    val resolvedName = displayName ?: queryDisplayName(uri) ?: uri.lastPathSegment ?: "Audio Track"
+    stopLocalAudio()
+    return runCatching {
+        val mp =
+          MediaPlayer().apply {
+            setAudioAttributes(
+              AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build(),
+            )
+            setDataSource(context, uri)
+            prepare()
+            setOnCompletionListener { _isLocalPlaying.value = false }
+            start()
+          }
+        mediaPlayer = mp
+        _localTrackTitle.value = resolvedName
+        _isLocalPlaying.value = true
+        // If Session 0 was restricted by OEM firmware, attach effects to local player's session
+        if (!_diagnostics.value.equalizerAvailable) {
+          reinitializeEffects(mp.audioSessionId)
+        } else {
+          reapplyLastProfile()
+        }
+        true
+      }
+      .getOrElse {
+        _localTrackTitle.value = null
+        _isLocalPlaying.value = false
+        false
+      }
+  }
+
+  fun toggleLocalPlayPause(): Boolean {
+    val mp = mediaPlayer ?: return false
+    return runCatching {
+        if (mp.isPlaying) {
+          mp.pause()
+          _isLocalPlaying.value = false
+        } else {
+          mp.start()
+          _isLocalPlaying.value = true
+        }
+        true
+      }
+      .getOrDefault(false)
+  }
+
+  fun stopLocalAudio() {
+    runCatching { mediaPlayer?.stop() }
+    runCatching { mediaPlayer?.release() }
+    mediaPlayer = null
+    _isLocalPlaying.value = false
+  }
+
+  private fun queryDisplayName(uri: Uri): String? {
+    return runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+          val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+        }
+      }
+      .getOrNull()
   }
 
   fun releaseEffects() {

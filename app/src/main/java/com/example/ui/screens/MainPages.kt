@@ -22,13 +22,13 @@ import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.BluetoothSearching
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.History
@@ -36,8 +36,10 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LocationSearching
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SpatialAudio
@@ -74,12 +76,12 @@ import androidx.compose.ui.unit.sp
 import com.example.audio.EqPresetsCatalog
 import com.example.model.AncMode
 import com.example.model.AudioDiagnostics
-import com.example.model.BatteryState
 import com.example.model.BleConnectionState
 import com.example.model.CallAudioRoute
 import com.example.model.CustomPresetSlot
 import com.example.model.SavedLocation
 import com.example.model.TransportType
+import com.example.model.UiSkin
 import com.example.ui.components.AnimatedAudioVisualizer
 import com.example.ui.components.GlossyBigButton
 import com.example.ui.components.GlossyCard
@@ -93,7 +95,6 @@ import kotlinx.coroutines.delay
 @Composable
 fun CallsScreen(
   strings: AppStrings,
-  battery: BatteryState,
   connectionState: BleConnectionState,
   activeTransport: TransportType,
   deviceName: String,
@@ -136,9 +137,9 @@ fun CallsScreen(
     modifier = modifier.fillMaxSize(),
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    // 1. Top Card: Device name, connection status, live time/date & compact battery pills
+    // 1. Top Card: Device name, connection status, live time/date & Auto Call/Media EQ indicator (no battery UI)
     GlossyCard(
-      modifier = Modifier.fillMaxWidth().weight(0.28f),
+      modifier = Modifier.fillMaxWidth().weight(0.24f),
       onClick = onReconnect,
       testTagName = "ble_status_card",
     ) {
@@ -157,7 +158,7 @@ fun CallsScreen(
                 text = deviceName,
                 color = palette.textPrimary,
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 16.sp,
+                fontSize = 17.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
@@ -217,7 +218,7 @@ fun CallsScreen(
               text = timeText,
               color = palette.textPrimary,
               fontWeight = FontWeight.ExtraBold,
-              fontSize = 23.sp,
+              fontSize = 24.sp,
               maxLines = 1,
             )
             Text(
@@ -230,15 +231,11 @@ fun CallsScreen(
           }
         }
 
-        // Compact Battery Badges + Call/Media EQ indicator
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          CompactBatteryBadge(strings.leftBud, battery.leftPercent, battery.leftCharging, Modifier.weight(1f))
-          CompactBatteryBadge(strings.caseLabel, battery.casePercent, battery.caseCharging, Modifier.weight(1f))
-          CompactBatteryBadge(strings.rightBud, battery.rightPercent, battery.rightCharging, Modifier.weight(1f))
           Box(
             modifier =
               Modifier.clip(RoundedCornerShape(10.dp))
@@ -246,13 +243,43 @@ fun CallsScreen(
                   if (isCallAudioActive) palette.warning.copy(alpha = 0.22f)
                   else palette.accentPrimary.copy(alpha = 0.18f),
                 )
-                .padding(horizontal = 8.dp, vertical = 5.dp),
+                .border(
+                  width = 1.dp,
+                  color =
+                    if (isCallAudioActive) palette.warning.copy(alpha = 0.45f)
+                    else palette.accentSecondary.copy(alpha = 0.35f),
+                  shape = RoundedCornerShape(10.dp),
+                )
+                .padding(horizontal = 10.dp, vertical = 4.dp),
           ) {
             Text(
               text = if (isCallAudioActive) strings.activeProfileCalls else strings.activeProfileMedia,
               color = if (isCallAudioActive) palette.warning else palette.accentSecondary,
-              fontSize = 10.sp,
+              fontSize = 10.5.sp,
               fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+
+          val routePillText =
+            when (callAudioRoute) {
+              CallAudioRoute.BLUETOOTH -> strings.routeBtShort
+              CallAudioRoute.EARPIECE -> strings.routeEarShort
+              CallAudioRoute.SPEAKER -> strings.routeSpeakerShort
+            }
+          Box(
+            modifier =
+              Modifier.clip(RoundedCornerShape(10.dp))
+                .background(palette.gaugeTrack)
+                .border(1.dp, palette.rimLight, RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+          ) {
+            Text(
+              text = "${strings.utilSpeakers}: $routePillText",
+              color = palette.textSecondary,
+              fontSize = 10.5.sp,
+              fontWeight = FontWeight.SemiBold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -261,13 +288,13 @@ fun CallsScreen(
       }
     }
 
-    // 2. Call Utility Strip (Dialpad, Call Log, Contacts, Audio Route)
+    // 2. Call Utility Strip: Keypad, Recent calls, Contacts, Speakers
     Row(
-      modifier = Modifier.fillMaxWidth().weight(0.15f),
+      modifier = Modifier.fillMaxWidth().weight(0.16f),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       CallUtilityButton(
-        label = strings.utilDialpad,
+        label = strings.utilKeypad,
         icon = Icons.Rounded.Dialpad,
         active = false,
         onClick = { showDialpadDialog = true },
@@ -275,7 +302,7 @@ fun CallsScreen(
         modifier = Modifier.weight(1f).fillMaxHeight(),
       )
       CallUtilityButton(
-        label = strings.utilCallLog,
+        label = strings.utilRecentCalls,
         icon = Icons.Rounded.History,
         active = false,
         onClick = onOpenCallLog,
@@ -290,14 +317,14 @@ fun CallsScreen(
         testTagName = "call_util_contacts",
         modifier = Modifier.weight(1f).fillMaxHeight(),
       )
-      val (routeIcon, routeLabel) =
+      val (routeIcon, routeShort) =
         when (callAudioRoute) {
-          CallAudioRoute.BLUETOOTH -> Icons.Rounded.BluetoothAudio to strings.utilRouteBt
-          CallAudioRoute.EARPIECE -> Icons.Rounded.PhoneInTalk to strings.utilRouteEar
-          CallAudioRoute.SPEAKER -> Icons.Rounded.VolumeUp to strings.utilRouteSpeaker
+          CallAudioRoute.BLUETOOTH -> Icons.Rounded.BluetoothAudio to strings.utilSpeakers
+          CallAudioRoute.EARPIECE -> Icons.Rounded.PhoneInTalk to strings.routeEarShort
+          CallAudioRoute.SPEAKER -> Icons.Rounded.VolumeUp to strings.routeSpeakerShort
         }
       CallUtilityButton(
-        label = routeLabel,
+        label = routeShort,
         icon = routeIcon,
         active = callAudioRoute != CallAudioRoute.EARPIECE,
         onClick = onCycleAudioRoute,
@@ -306,9 +333,9 @@ fun CallsScreen(
       )
     }
 
-    // 3. Three Main Glossy Call Controls (Call / Mute Mic / End Call)
+    // 3. Three Main Call Controls (Call / Mute Mic / End Call)
     Row(
-      modifier = Modifier.fillMaxWidth().weight(0.25f),
+      modifier = Modifier.fillMaxWidth().weight(0.26f),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       GlossyBigButton(
@@ -340,9 +367,9 @@ fun CallsScreen(
       )
     }
 
-    // 4. Bottom Volume + Noise Control (No EQ card on Calls)
+    // 4. Bottom Volume + Noise Control (Moved exclusively here from Media)
     GlossyCard(
-      modifier = Modifier.fillMaxWidth().weight(0.32f),
+      modifier = Modifier.fillMaxWidth().weight(0.34f),
       accentTint = if (volumePercent > 100) palette.warning else null,
     ) {
       Column(
@@ -355,7 +382,7 @@ fun CallsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
               Icon(
                 imageVector = Icons.Rounded.VolumeUp,
                 contentDescription = strings.volumeLabel,
@@ -497,7 +524,6 @@ fun MediaScreen(
   strings: AppStrings,
   connectionState: BleConnectionState,
   volumePercent: Int,
-  ancMode: AncMode,
   gameMode: Boolean,
   ringState: Boolean,
   leftTouchEnabled: Boolean,
@@ -510,20 +536,23 @@ fun MediaScreen(
   spatialAudioEnabled: Boolean,
   customPresets: List<CustomPresetSlot>,
   isCallAudioActive: Boolean,
+  localTrackTitle: String?,
+  isLocalPlaying: Boolean,
   audioDiagnostics: AudioDiagnostics,
   savedLocation: SavedLocation?,
   onPrev: () -> Unit,
   onPlayPause: () -> Unit,
   onNext: () -> Unit,
   onOpenMusicApp: () -> Unit,
+  onPickAudioFile: () -> Unit,
   onVolumeChange: (Int) -> Unit,
-  onAncSelect: (AncMode) -> Unit,
   onSelectPhilipsEq: (Int) -> Unit,
   onSelectCustomSlot: (Int) -> Unit,
   onSaveCurrentToSlot: (Int, String) -> Unit,
   onRenameCustomSlot: (Int, String) -> Unit,
   onSetEqBand: (Int, Int) -> Unit,
   onSetBassBoost: (Int) -> Unit,
+  onResetEq: () -> Unit,
   onToggleHearingBoost: () -> Unit,
   onToggleDeEss: () -> Unit,
   onToggleSpatialAudio: () -> Unit,
@@ -556,16 +585,48 @@ fun MediaScreen(
     modifier = modifier.fillMaxSize(),
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    // 1. Compact Spectral Visualizer + Active Profile Indicator
-    Box(modifier = Modifier.fillMaxWidth().weight(0.14f)) {
-      AnimatedAudioVisualizer(isActive = isConnected, modifier = Modifier.fillMaxSize())
+    // 1. Compact Spectral Visualizer + SAF Audio File Picker + Active Profile Badge
+    Box(modifier = Modifier.fillMaxWidth().weight(0.16f)) {
+      AnimatedAudioVisualizer(
+        isActive = isConnected || isLocalPlaying,
+        modifier = Modifier.fillMaxSize(),
+      )
+      Row(
+        modifier =
+          Modifier.align(Alignment.TopStart)
+            .padding(6.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.Black.copy(alpha = 0.50f))
+            .border(1.dp, palette.rimLight.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+            .clickable { onPickAudioFile() }
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .testTag("media_pick_files_button"),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.FolderOpen,
+          contentDescription = strings.pickAudioBtn,
+          tint = palette.accentSecondary,
+          modifier = Modifier.size(14.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+          text = localTrackTitle ?: strings.pickAudioBtn,
+          color = Color.White,
+          fontSize = 10.sp,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.width(110.dp),
+        )
+      }
       Box(
         modifier =
           Modifier.align(Alignment.TopEnd)
             .padding(6.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color.Black.copy(alpha = 0.45f))
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.Black.copy(alpha = 0.50f))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
       ) {
         Text(
           text = if (isCallAudioActive) strings.activeProfileCalls else strings.activeProfileMedia,
@@ -576,7 +637,7 @@ fun MediaScreen(
       }
     }
 
-    // 2. Playback Row (Prev / Play / Next / Music App) + Volume Slider (0-150%)
+    // 2. Playback Row (Prev / Play-Pause / Next / Music App) + Volume Slider (0-150%)
     GlossyCard(
       modifier = Modifier.fillMaxWidth().weight(0.32f),
       accentTint = if (volumePercent > 100) palette.warning else null,
@@ -602,7 +663,7 @@ fun MediaScreen(
           )
           GlossyBigButton(
             label = strings.playPause,
-            icon = Icons.Rounded.PlayArrow,
+            icon = if (isLocalPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
             gradientTop = palette.accentPrimary,
             gradientBottom = palette.accentSecondary,
             onClick = onPlayPause,
@@ -638,7 +699,7 @@ fun MediaScreen(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Row(verticalAlignment = Alignment.CenterVertically) {
+          Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
             Icon(
               imageVector = Icons.Rounded.VolumeUp,
               contentDescription = strings.volumeLabel,
@@ -684,8 +745,8 @@ fun MediaScreen(
       }
     }
 
-    // 3. Equalizer (EQ button + Active Preset) & Audio Enhancements (Hearing Boost, De-Ess, Spatial)
-    GlossyCard(modifier = Modifier.fillMaxWidth().weight(0.24f)) {
+    // 3. Equalizer (EQ + Reset + Active Preset) & Audio Enhancements (Hearing Boost, De-Ess, Spatial)
+    GlossyCard(modifier = Modifier.fillMaxWidth().weight(0.29f)) {
       Column(
         modifier = Modifier.fillMaxSize().padding(10.dp),
         verticalArrangement = Arrangement.SpaceBetween,
@@ -700,32 +761,74 @@ fun MediaScreen(
               text = strings.equalizerTitle,
               color = palette.textPrimary,
               fontWeight = FontWeight.Bold,
-              fontSize = 13.sp,
+              fontSize = 14.sp,
             )
             Text(
               text = activePresetTitle,
               color = if (isCallAudioActive) palette.warning else palette.accentSecondary,
-              fontSize = 11.sp,
+              fontSize = 11.5.sp,
               fontWeight = FontWeight.SemiBold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
           }
-          Box(
-            modifier =
-              Modifier.height(48.dp)
-                .minimumInteractiveComponentSize()
-                .clip(RoundedCornerShape(14.dp))
-                .background(palette.spectralBrush)
-                .clickable { showEqDialog = true }
-                .padding(horizontal = 14.dp)
-                .testTag("media_open_eq_button"),
-            contentAlignment = Alignment.Center,
-          ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              Icon(Icons.Rounded.Equalizer, contentDescription = strings.eqOpenBtn, tint = Color.White, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(6.dp))
-              Text(strings.eqOpenBtn, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+              modifier =
+                Modifier.height(48.dp)
+                  .minimumInteractiveComponentSize()
+                  .clip(RoundedCornerShape(14.dp))
+                  .background(palette.gaugeTrack)
+                  .border(1.dp, palette.rimLight, RoundedCornerShape(14.dp))
+                  .clickable { onResetEq() }
+                  .padding(horizontal = 10.dp)
+                  .testTag("media_eq_reset_button"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                  Icons.Rounded.RestartAlt,
+                  contentDescription = strings.eqResetBtn,
+                  tint = palette.textPrimary,
+                  modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                  strings.eqResetBtn,
+                  color = palette.textPrimary,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 12.sp,
+                )
+              }
+            }
+
+            Box(
+              modifier =
+                Modifier.height(48.dp)
+                  .minimumInteractiveComponentSize()
+                  .clip(RoundedCornerShape(14.dp))
+                  .background(palette.spectralBrush)
+                  .clickable { showEqDialog = true }
+                  .padding(horizontal = 14.dp)
+                  .testTag("media_open_eq_button"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                  Icons.Rounded.Equalizer,
+                  contentDescription = strings.eqOpenBtn,
+                  tint = Color.White,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                  strings.eqOpenBtn,
+                  color = Color.White,
+                  fontWeight = FontWeight.ExtraBold,
+                  fontSize = 13.sp,
+                )
+              }
             }
           }
         }
@@ -762,8 +865,8 @@ fun MediaScreen(
       }
     }
 
-    // 4. ANC Control + Merged Compact Controls (L Touch, R Touch, Game Mode, Find Earbuds)
-    GlossyCard(modifier = Modifier.fillMaxWidth().weight(0.30f)) {
+    // 4. Merged Quick Controls (L Touch, R Touch, Game Mode, Find Buds) - NO ANC on Media
+    GlossyCard(modifier = Modifier.fillMaxWidth().weight(0.23f)) {
       Column(
         modifier = Modifier.fillMaxSize().padding(10.dp),
         verticalArrangement = Arrangement.SpaceBetween,
@@ -774,7 +877,7 @@ fun MediaScreen(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Text(
-            text = strings.ancLabel,
+            text = strings.touchSectionTitle,
             color = palette.textSecondary,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
@@ -792,34 +895,7 @@ fun MediaScreen(
         }
 
         Row(
-          modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 4.dp),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          AncSegmentButton(
-            label = strings.ancOn,
-            selected = isConnected && ancMode == AncMode.ANC,
-            enabled = isConnected,
-            onClick = { onAncSelect(AncMode.ANC) },
-            modifier = Modifier.weight(1f).fillMaxHeight().testTag("anc_on_button"),
-          )
-          AncSegmentButton(
-            label = strings.ancAmbient,
-            selected = isConnected && ancMode == AncMode.TRANSPARENCY,
-            enabled = isConnected,
-            onClick = { onAncSelect(AncMode.TRANSPARENCY) },
-            modifier = Modifier.weight(1f).fillMaxHeight().testTag("anc_ambient_button"),
-          )
-          AncSegmentButton(
-            label = strings.ancOff,
-            selected = isConnected && ancMode == AncMode.OFF,
-            enabled = isConnected,
-            onClick = { onAncSelect(AncMode.OFF) },
-            modifier = Modifier.weight(1f).fillMaxHeight().testTag("anc_off_button"),
-          )
-        }
-
-        Row(
-          modifier = Modifier.fillMaxWidth().weight(1f),
+          modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 6.dp),
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           MediaToggleChip(
@@ -874,6 +950,7 @@ fun MediaScreen(
       onRenameCustomSlot = onRenameCustomSlot,
       onSetEqBand = onSetEqBand,
       onSetBassBoost = onSetBassBoost,
+      onResetEq = onResetEq,
       onDismiss = { showEqDialog = false },
     )
   }
@@ -893,44 +970,6 @@ fun MediaScreen(
 }
 
 @Composable
-private fun CompactBatteryBadge(
-  label: String,
-  percent: Int?,
-  isCharging: Boolean,
-  modifier: Modifier = Modifier,
-) {
-  val palette = LocalGlossyPalette.current
-  val isLow = percent != null && percent <= 20
-  val tint =
-    when {
-      isLow -> palette.danger
-      isCharging -> palette.success
-      else -> palette.textPrimary
-    }
-  Row(
-    modifier =
-      modifier
-        .clip(RoundedCornerShape(10.dp))
-        .background(palette.gaugeTrack)
-        .border(1.dp, palette.rimLight, RoundedCornerShape(10.dp))
-        .padding(horizontal = 6.dp, vertical = 5.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.Center,
-  ) {
-    if (isCharging) {
-      Icon(Icons.Rounded.Bolt, contentDescription = null, tint = palette.success, modifier = Modifier.size(12.dp))
-    }
-    Text(
-      text = "$label:${percent?.toString() ?: "--"}%",
-      color = tint,
-      fontSize = 11.sp,
-      fontWeight = FontWeight.Bold,
-      maxLines = 1,
-    )
-  }
-}
-
-@Composable
 private fun CallUtilityButton(
   label: String,
   icon: ImageVector,
@@ -940,7 +979,8 @@ private fun CallUtilityButton(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalGlossyPalette.current
-  val shape = RoundedCornerShape(16.dp)
+  val isClassic = palette.uiSkin == UiSkin.CURRENT_APP
+  val shape = RoundedCornerShape(if (isClassic) 14.dp else 16.dp)
   Column(
     modifier =
       modifier

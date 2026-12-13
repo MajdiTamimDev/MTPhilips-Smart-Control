@@ -16,6 +16,7 @@ import com.example.model.DisplayMode
 import com.example.model.RefreshRateOption
 import com.example.model.SavedLocation
 import com.example.model.ThemePreset
+import com.example.model.UiSkin
 import com.example.model.UserPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -25,6 +26,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 class AppPreferencesRepository(private val context: Context) {
 
   private object Keys {
+    val UI_SKIN = stringPreferencesKey("ui_skin")
     val LANGUAGE = stringPreferencesKey("language")
     val DISPLAY_MODE = stringPreferencesKey("display_mode")
     val REFRESH_RATE = stringPreferencesKey("refresh_rate")
@@ -86,9 +88,13 @@ class AppPreferencesRepository(private val context: Context) {
           CustomPresetSlot(index = def.index, name = savedName, bandsMb = savedBands)
         }
 
-      val resolvedIcon = ThemePreset.fromId(prefs[Keys.LAUNCHER_ICON_ID] ?: ThemePreset.SPECTRAL_CYAN_VIOLET.id).id
+      val resolvedIcon =
+        ThemePreset.fromId(prefs[Keys.LAUNCHER_ICON_ID] ?: ThemePreset.SPECTRAL_CYAN_VIOLET.id).id
 
       UserPreferences(
+        uiSkin =
+          prefs[Keys.UI_SKIN]?.let { runCatching { UiSkin.valueOf(it) }.getOrNull() }
+            ?: UiSkin.SPECTRAL_GLOSSY,
         language =
           prefs[Keys.LANGUAGE]?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
             ?: AppLanguage.SYSTEM,
@@ -124,6 +130,10 @@ class AppPreferencesRepository(private val context: Context) {
         customPresets = customSlots,
       )
     }
+
+  suspend fun setUiSkin(skin: UiSkin) {
+    context.dataStore.edit { it[Keys.UI_SKIN] = skin.name }
+  }
 
   suspend fun setLanguage(language: AppLanguage) {
     context.dataStore.edit { it[Keys.LANGUAGE] = language.name }

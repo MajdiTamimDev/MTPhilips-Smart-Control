@@ -1,7 +1,6 @@
 package com.example.ble
 
 import com.example.model.AncMode
-import com.example.model.BatteryState
 import java.util.UUID
 
 /**
@@ -42,8 +41,7 @@ object RcspProtocol {
   const val CMD_RING_ON_HEX = "FEDCBAC0190003010101EF"
   const val CMD_RING_OFF_HEX = "FEDCBAC0190003020000EF"
 
-  // Pre-configured default Jieli RCSP 0x08 touch-key control frames (pending live TAT3020 hardware confirmation;
-  // user-overridable in Advanced RCSP Console).
+  // Pre-configured default Jieli RCSP 0x08 touch-key control frames (user-overridable in Advanced RCSP Console).
   const val DEFAULT_LEFT_TOUCH_ON_HEX = "FEDCBAC008000401030101EF"
   const val DEFAULT_LEFT_TOUCH_OFF_HEX = "FEDCBAC008000401030001EF"
   const val DEFAULT_RIGHT_TOUCH_ON_HEX = "FEDCBAC008000401040101EF"
@@ -71,8 +69,6 @@ object RcspProtocol {
   )
 
   data class ParsedEffect(
-    val battery: BatteryState? = null,
-    val batteryParsed: Boolean = false,
     val ancResponseSeen: Boolean = false,
     val detectedAncMode: AncMode? = null,
   )
@@ -109,127 +105,12 @@ object RcspProtocol {
     )
   }
 
-  /**
-   * Defensively extracts battery and ANC response markers from incoming RCSP frames:
-   * - Scans LTV ([len, 0x0A, case, left, right]) and TLV ([0x0A, len, case, left, right])
-   *   across status/system-info/notification frames (0x02, 0x03, 0x07, 0x09, 0xC2, or any 0x80/0x00).
-   * - Also checks single-battery LTV ([0x02, 0x00, level]) in 0x03/0x07 responses as a safe fallback,
-   *   and TWS ADV push opcode 0xC2 ([left, right, case]).
-   */
   fun inspectFrame(frame: RcspFrame): ParsedEffect {
     val ancSeen = frame.opcode == 0x08 || frame.opcode == 0x09
-    val p = frame.payload
-    val isInbound = (frame.flag and 0x80) != 0 || frame.flag == 0x00
-
-    var parsedBattery: BatteryState? = null
-    if (isInbound && p.isNotEmpty()) {
-      parsedBattery = extractBatteryFromTag0A(p)
-      if (parsedBattery == null && frame.opcode == 0xC2 && p.size in 3..4) {
-        val offset = if (p.size == 4) 1 else 0
-        val l = p[offset].toInt() and 0xFF
-        val r = p[offset + 1].toInt() and 0xFF
-        val c = p[offset + 2].toInt() and 0xFF
-        parsedBattery = buildBatteryIfValid(caseRaw = c, leftRaw = l, rightRaw = r)
-      }
-      if (parsedBattery == null && (frame.opcode == 0x03 || frame.opcode == 0x07)) {
-        parsedBattery = extractSingleBatteryTag00(p)
-      }
-    }
-
     return ParsedEffect(
-      battery = parsedBattery,
-      batteryParsed = parsedBattery != null,
       ancResponseSeen = ancSeen,
       detectedAncMode = null,
     )
-  }
-
-  private fun extractBatteryFromTag0A(p: ByteArray): BatteryState? {
-    // 1. Standard JL RCSP LTV: [len >= 4, tag=0x0A, case, left, right, ...]
-    for (start in 0..(p.size - 5)) {
-      val len = p[start].toInt() and 0xFF
-      val tag = p[start + 1].toInt() and 0xFF
-      if (tag == 0x0A && len in 4..8 && start + 1 + len <= p.size) {
-        val caseRaw = p[start + 2].toInt() and 0xFF
-        val leftRaw = p[start + 3].toInt() and 0xFF
-        val rightRaw = p[start + 4].toInt() and 0xFF
-        buildBatteryIfValid(caseRaw, leftRaw, rightRaw)?.let { return it }
-      }
-    }
-
-    // 2. Alternative TLV order: [tag=0x0A, len >= 3, case, left, right, ...]
-    for (start in 0..(p.size - 5)) {
-      val tag = p[start].toInt() and 0xFF
-      val len = p[start + 1].toInt() and 0xFF
-      if (tag == 0x0A && len in 3..7 && start + 2 + len <= p.size) {
-        val caseRaw = p[start + 2].toInt() and 0xFF
-        val leftRaw = p[start + 3].toInt() and 0xFF
-        val rightRaw = p[start + 4].toInt() and 0xFF
-        buildBatteryIfValid(caseRaw, leftRaw, rightRaw)?.let { return it }
-      }
-    }
-    return null
-  }
-
-  private fun extractSingleBatteryTag00(p: ByteArray): BatteryState? {
-    // JL SYS_INFO single-battery LTV: [0x02, 0x00, level]
-    for (start in 0..(p.size - 3)) {
-      val len = p[start].toInt() and 0xFF
-      val tag = p[start + 1].toInt() and 0xFF
-      if (len == 2 && tag == 0x00) {
-        val raw = p[start + 2].toInt() and 0xFF
-        val pct = raw and 0x7F
-        if (raw != 0xFF && pct in 1..100) {
-          val charging = (raw and 0x80) != 0
-          return BatteryState(
-            leftPercent = pct,
-            rightPercent = pct,
-            casePercent = null,
-            leftCharging = charging,
-            rightCharging = charging,
-            caseCharging = false,
-          )
-        }
-      }
-    }
-    return null
-  }
-
-  private fun buildBatteryIfValid(caseRaw: Int, leftRaw: Int, rightRaw: Int): BatteryState? {
-    if (!isValidBatteryByte(caseRaw) || !isValidBatteryByte(leftRaw) || !isValidBatteryByte(rightRaw)) {
-      return null
-    }
-    val casePct = decodeBatteryPercent(caseRaw)
-    val leftPct = decodeBatteryPercent(leftRaw)
-    val rightPct = decodeBatteryPercent(rightRaw)
-    if (casePct == null && leftPct == null && rightPct == null) {
-      return null
-    }
-    return BatteryState(
-      casePercent = casePct,
-      leftPercent = leftPct,
-      rightPercent = rightPct,
-      caseCharging = isChargingByte(caseRaw),
-      leftCharging = isChargingByte(leftRaw),
-      rightCharging = isChargingByte(rightRaw),
-    )
-  }
-
-  private fun isValidBatteryByte(raw: Int): Boolean {
-    if (raw == 0xFF) return true
-    val level = raw and 0x7F
-    return level in 0..100
-  }
-
-  private fun decodeBatteryPercent(raw: Int): Int? {
-    if (raw == 0xFF) return null
-    val level = raw and 0x7F
-    return if (level in 0..100) level else null
-  }
-
-  private fun isChargingByte(raw: Int): Boolean {
-    if (raw == 0xFF) return false
-    return (raw and 0x80) != 0
   }
 
   fun hexToBytes(hex: String): ByteArray? {

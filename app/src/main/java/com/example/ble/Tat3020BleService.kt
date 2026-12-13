@@ -47,8 +47,7 @@ class Tat3020BleService : Service() {
       return START_NOT_STICKY
     }
 
-    val notification =
-      buildNotification(BleConnectionState.DISCONNECTED, TransportType.NONE, null, null, null)
+    val notification = buildNotification(BleConnectionState.DISCONNECTED, TransportType.NONE, "Philips TAT3020")
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       startForeground(
         NOTIFICATION_ID,
@@ -62,13 +61,13 @@ class Tat3020BleService : Service() {
     observerJob?.cancel()
     observerJob =
       serviceScope.launch {
-        combine(ble.connectionState, ble.activeTransport, ble.batteryState) { conn, tr, bat ->
-          Triple(conn, tr, bat)
-        }.collect { (conn, tr, bat) ->
+        combine(ble.connectionState, ble.activeTransport, ble.deviceName) { conn, tr, name ->
+          Triple(conn, tr, name)
+        }.collect { (conn, tr, name) ->
           val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
           nm.notify(
             NOTIFICATION_ID,
-            buildNotification(conn, tr, bat.leftPercent, bat.rightPercent, bat.casePercent),
+            buildNotification(conn, tr, name),
           )
         }
       }
@@ -104,9 +103,7 @@ class Tat3020BleService : Service() {
   private fun buildNotification(
     state: BleConnectionState,
     transport: TransportType,
-    left: Int?,
-    right: Int?,
-    case: Int?,
+    deviceName: String,
   ): Notification {
     val openIntent =
       PendingIntent.getActivity(
@@ -127,17 +124,11 @@ class Tat3020BleService : Service() {
         BleConnectionState.SCANNING -> "Scanning…"
         BleConnectionState.DISCONNECTED -> "Disconnected"
       }
-    val batText =
-      if (left != null || right != null || case != null) {
-        "L:${left ?: "--"}%  C:${case ?: "--"}%  R:${right ?: "--"}%"
-      } else {
-        "Philips TAT3020"
-      }
 
     return NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_launcher_fg_vector)
       .setContentTitle("Philips Smart Control · $stateText")
-      .setContentText(batText)
+      .setContentText(deviceName)
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .setContentIntent(openIntent)

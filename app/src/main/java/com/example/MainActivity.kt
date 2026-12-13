@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
@@ -39,7 +41,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AppTab
 import com.example.model.RefreshRateOption
+import com.example.model.UiSkin
 import com.example.ui.MainViewModel
 import com.example.ui.i18n.resolveStrings
 import com.example.ui.screens.AdvancedHexScreen
@@ -66,6 +71,8 @@ import com.example.ui.screens.PermissionsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.LocalGlossyPalette
 import com.example.ui.theme.Tat3020Theme
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 private enum class OverlayRoute {
   NONE,
@@ -137,7 +144,6 @@ private fun MainAppRoot(
   val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
   val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
   val activeTransport by viewModel.activeTransport.collectAsStateWithLifecycle()
-  val battery by viewModel.batteryState.collectAsStateWithLifecycle()
   val ancMode by viewModel.ancMode.collectAsStateWithLifecycle()
   val gameMode by viewModel.gameMode.collectAsStateWithLifecycle()
   val ringState by viewModel.ringState.collectAsStateWithLifecycle()
@@ -148,12 +154,37 @@ private fun MainAppRoot(
   val isMicMuted by viewModel.isMicMuted.collectAsStateWithLifecycle()
   val isCallAudioActive by viewModel.isCallAudioActive.collectAsStateWithLifecycle()
   val callAudioRoute by viewModel.callAudioRoute.collectAsStateWithLifecycle()
+  val localTrackTitle by viewModel.localTrackTitle.collectAsStateWithLifecycle()
+  val isLocalPlaying by viewModel.isLocalPlaying.collectAsStateWithLifecycle()
   val hardwareReport by viewModel.hardwareReport.collectAsStateWithLifecycle()
   val permissionStatuses by viewModel.permissionStatuses.collectAsStateWithLifecycle()
   val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
   var overlayRoute by remember { mutableStateOf(OverlayRoute.NONE) }
   val snackbarHostState = remember { SnackbarHostState() }
+  val pagerState = rememberPagerState(initialPage = if (currentTab == AppTab.CALLS) 0 else 1, pageCount = { 2 })
+  val coroutineScope = rememberCoroutineScope()
+
+  // Storage Access Framework (SAF) picker for local audio files without requiring broad storage permissions
+  val audioPickerLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+      if (uri != null) {
+        viewModel.onLocalAudioPicked(uri)
+      }
+    }
+
+  LaunchedEffect(pagerState) {
+    snapshotFlow { pagerState.settledPage }
+      .distinctUntilChanged()
+      .collect { page ->
+        val tab = if (page == 0) AppTab.CALLS else AppTab.MEDIA
+        if (currentTab != tab) {
+          viewModel.selectTab(tab)
+        }
+      }
+  }
 
   LaunchedEffect(toastMessage) {
     val msg = toastMessage
@@ -176,6 +207,7 @@ private fun MainAppRoot(
           strings = strings,
           prefs = prefs,
           onBack = { overlayRoute = OverlayRoute.NONE },
+          onSetUiSkin = viewModel::setUiSkin,
           onSetLanguage = viewModel::setLanguage,
           onSetDisplayMode = viewModel::setDisplayMode,
           onSetRefreshRate = viewModel::setRefreshRate,
@@ -269,13 +301,14 @@ private fun MainAppRoot(
           }
 
           // Top 2-Tab Switcher under title bar (Calls / Media only)
+          val tabCorner = if (palette.uiSkin == UiSkin.CURRENT_APP) 12.dp else 16.dp
           Row(
             modifier =
               Modifier.fillMaxWidth()
                 .height(48.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(tabCorner))
                 .background(palette.gaugeTrack)
-                .border(1.dp, palette.rimLight, RoundedCornerShape(16.dp))
+                .border(1.dp, palette.rimLight, RoundedCornerShape(tabCorner))
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
           ) {
@@ -283,27 +316,35 @@ private fun MainAppRoot(
               label = strings.tabCalls,
               icon = Icons.Rounded.Call,
               selected = currentTab == AppTab.CALLS,
-              onClick = { viewModel.selectTab(AppTab.CALLS) },
+              onClick = {
+                viewModel.selectTab(AppTab.CALLS)
+                coroutineScope.launch { pagerState.animateScrollToPage(0) }
+              },
               modifier = Modifier.weight(1f).testTag("tab_calls"),
             )
             TopTabItem(
               label = strings.tabMedia,
               icon = Icons.Rounded.MusicNote,
               selected = currentTab == AppTab.MEDIA,
-              onClick = { viewModel.selectTab(AppTab.MEDIA) },
+              onClick = {
+                viewModel.selectTab(AppTab.MEDIA)
+                coroutineScope.launch { pagerState.animateScrollToPage(1) }
+              },
               modifier = Modifier.weight(1f).testTag("tab_media"),
             )
           }
 
           Spacer(Modifier.height(10.dp))
 
-          // Viewport-fitted Tab Page
-          Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-            when (currentTab) {
-              AppTab.CALLS ->
+          // Horizontal-Swipeable 2-Tab Viewport (Calls / Media)
+          HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+          ) { page ->
+            when (page) {
+              0 ->
                 CallsScreen(
                   strings = strings,
-                  battery = battery,
                   connectionState = connectionState,
                   activeTransport = activeTransport,
                   deviceName = deviceName,
@@ -325,12 +366,11 @@ private fun MainAppRoot(
                   onAncSelect = viewModel::setAncMode,
                 )
 
-              AppTab.MEDIA ->
+              else ->
                 MediaScreen(
                   strings = strings,
                   connectionState = connectionState,
                   volumePercent = prefs.volumePercent,
-                  ancMode = ancMode,
                   gameMode = gameMode,
                   ringState = ringState,
                   leftTouchEnabled = prefs.leftTouchEnabled,
@@ -343,20 +383,23 @@ private fun MainAppRoot(
                   spatialAudioEnabled = prefs.spatialAudioEnabled,
                   customPresets = prefs.customPresets,
                   isCallAudioActive = isCallAudioActive,
+                  localTrackTitle = localTrackTitle,
+                  isLocalPlaying = isLocalPlaying,
                   audioDiagnostics = audioDiag,
                   savedLocation = prefs.savedLocation,
                   onPrev = viewModel::sendPrevTrack,
                   onPlayPause = viewModel::sendPlayPause,
                   onNext = viewModel::sendNextTrack,
                   onOpenMusicApp = viewModel::openMusicApp,
+                  onPickAudioFile = { audioPickerLauncher.launch(arrayOf("audio/*")) },
                   onVolumeChange = viewModel::setVolumePercent,
-                  onAncSelect = viewModel::setAncMode,
                   onSelectPhilipsEq = viewModel::selectPhilipsEqPreset,
                   onSelectCustomSlot = viewModel::selectCustomSlotPreset,
                   onSaveCurrentToSlot = viewModel::saveCurrentEqToSlot,
                   onRenameCustomSlot = viewModel::renameCustomSlot,
                   onSetEqBand = viewModel::setEqBand,
                   onSetBassBoost = viewModel::setBassBoost,
+                  onResetEq = viewModel::resetEqualizer,
                   onToggleHearingBoost = viewModel::toggleHearingBoost,
                   onToggleDeEss = viewModel::toggleDeEss,
                   onToggleSpatialAudio = viewModel::toggleSpatialAudio,
@@ -390,7 +433,7 @@ private fun TopTabItem(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalGlossyPalette.current
-  val shape = RoundedCornerShape(12.dp)
+  val shape = RoundedCornerShape(if (palette.uiSkin == UiSkin.CURRENT_APP) 9.dp else 12.dp)
   Row(
     modifier =
       modifier
