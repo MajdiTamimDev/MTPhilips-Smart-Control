@@ -1,19 +1,27 @@
 package com.example.audio
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
+import android.media.audiofx.Virtualizer
 import android.os.Build
+import android.telephony.TelephonyManager
+import androidx.core.content.ContextCompat
 import com.example.model.AudioDiagnostics
+import com.example.model.AudioProfileMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-data class CustomEqPreset(
+data class PhilipsEqPreset(
   val id: String,
   val nameEn: String,
   val nameAr: String,
@@ -22,26 +30,97 @@ data class CustomEqPreset(
 )
 
 object EqPresetsCatalog {
-  val customPresets: List<CustomEqPreset> =
+  const val DANCE_PRESET_INDEX = 5
+
+  // 6 Standard Philips Audio Presets
+  val philipsPresets: List<PhilipsEqPreset> =
     listOf(
-      CustomEqPreset("flat", "Flat", "متوازن", listOf(0, 0, 0, 0, 0)),
-      CustomEqPreset("deep_bass", "Deep Bass", "جهير عميق", listOf(900, 500, 0, -100, 100)),
-      CustomEqPreset("bass_plus", "Bass+", "جهير+", listOf(700, 400, 100, 0, 200)),
-      CustomEqPreset("vocal", "Vocal", "صوت بشري", listOf(-200, 100, 600, 500, 100)),
-      CustomEqPreset("treble", "Treble", "تريبل", listOf(-100, 0, 200, 600, 900)),
-      CustomEqPreset("calls_hd", "Calls HD", "مكالمات HD", listOf(-400, 100, 700, 600, 200)),
-      CustomEqPreset("hearing_plus", "Hearing+", "تعزيز السمع", listOf(100, 300, 600, 800, 700)),
-      CustomEqPreset("studio", "Studio", "استوديو", listOf(300, 100, 0, 200, 400)),
-      CustomEqPreset("night", "Night", "ليلي", listOf(300, 200, 100, -200, -400)),
+      PhilipsEqPreset("normal", "Normal", "عادي", listOf(0, 0, 0, 0, 0)),
+      PhilipsEqPreset("rock", "Rock", "روك", listOf(500, 300, -100, 350, 550)),
+      PhilipsEqPreset("pop", "Pop", "بوب", listOf(-150, 250, 450, 200, -100)),
+      PhilipsEqPreset("jazz", "Jazz", "جاز", listOf(350, 200, -150, 250, 400)),
+      PhilipsEqPreset("classic", "Classic", "كلاسيك", listOf(400, 250, -100, 200, 350)),
+      PhilipsEqPreset("dance", "Dance", "دانس", listOf(750, 500, 100, 250, 500)),
     )
 }
 
-class Tat3020AudioEngine(context: Context) {
+/**
+ * Pure JVM equalizer and call/media profile calculator so unit tests can verify behavior directly.
+ */
+object AudioEqFormula {
+  val CALLS_VOICE_CURVE_MB: List<Int> = listOf(-500, -100, 650, 600, 150)
+  private val HEARING_BOOST_DELTA_MB: List<Int> = listOf(150, 350, 550, 450, 250)
+  private val DE_ESS_DELTA_MB: List<Int> = listOf(0, 0, -50, -350, -450)
+
+  data class ComputedAudioProfile(
+    val effectiveBandsMb: List<Int>,
+    val effectiveBassBoost: Int,
+    val effectiveSpatialEnabled: Boolean,
+    val profileMode: AudioProfileMode,
+    val blockedDanceDuringCall: Boolean,
+  )
+
+  fun computeEffectiveProfile(
+    mediaBandsMb: List<Int>,
+    selectedPresetIndex: Int,
+    isCallActive: Boolean,
+    requestedBassBoost: Int,
+    hearingBoostEnabled: Boolean,
+    deEssEnabled: Boolean,
+    spatialAudioEnabled: Boolean,
+  ): ComputedAudioProfile {
+    val safeMedia =
+      if (mediaBandsMb.size == 5) mediaBandsMb.map { it.coerceIn(-1200, 1200) }
+      else listOf(0, 0, 0, 0, 0)
+
+    if (isCallActive) {
+      // Strictly block Dance and heavy bass during active calls; switch the same EQ engine to voice clarity
+      val voiceBands = CALLS_VOICE_CURVE_MB.toMutableList()
+      if (hearingBoostEnabled) {
+        // Focus speech clarity boost on voice frequencies (230Hz - 3.6kHz) without adding sub-bass boom
+        voiceBands[1] += 150
+        voiceBands[2] += 300
+        voiceBands[3] += 250
+      }
+      if (deEssEnabled) {
+        for (i in 0 until 5) voiceBands[i] += DE_ESS_DELTA_MB[i]
+      }
+      val danceOrBassRequested =
+        selectedPresetIndex == EqPresetsCatalog.DANCE_PRESET_INDEX || requestedBassBoost > 0
+      return ComputedAudioProfile(
+        effectiveBandsMb = voiceBands.map { it.coerceIn(-1200, 1200) },
+        effectiveBassBoost = 0,
+        effectiveSpatialEnabled = false,
+        profileMode = AudioProfileMode.CALLS,
+        blockedDanceDuringCall = danceOrBassRequested,
+      )
+    }
+
+    val mediaAdjusted = safeMedia.toMutableList()
+    if (hearingBoostEnabled) {
+      for (i in 0 until 5) mediaAdjusted[i] += HEARING_BOOST_DELTA_MB[i]
+    }
+    if (deEssEnabled) {
+      for (i in 0 until 5) mediaAdjusted[i] += DE_ESS_DELTA_MB[i]
+    }
+    return ComputedAudioProfile(
+      effectiveBandsMb = mediaAdjusted.map { it.coerceIn(-1200, 1200) },
+      effectiveBassBoost = requestedBassBoost.coerceIn(0, 1000),
+      effectiveSpatialEnabled = spatialAudioEnabled,
+      profileMode = AudioProfileMode.MEDIA,
+      blockedDanceDuringCall = false,
+    )
+  }
+}
+
+class Tat3020AudioEngine(private val context: Context) {
   private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+  private val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
 
   private var equalizer: Equalizer? = null
   private var bassBoost: BassBoost? = null
   private var loudnessEnhancer: LoudnessEnhancer? = null
+  private var virtualizer: Virtualizer? = null
 
   private val _diagnostics = MutableStateFlow(AudioDiagnostics())
   val diagnostics: StateFlow<AudioDiagnostics> = _diagnostics.asStateFlow()
@@ -49,8 +128,41 @@ class Tat3020AudioEngine(context: Context) {
   private val _isMicMuted = MutableStateFlow(readSystemMicMute())
   val isMicMuted: StateFlow<Boolean> = _isMicMuted.asStateFlow()
 
+  private val _isCallAudioActive = MutableStateFlow(detectSystemCallActive())
+  val isCallAudioActive: StateFlow<Boolean> = _isCallAudioActive.asStateFlow()
+
+  private var lastMediaBandsMb: List<Int> = listOf(0, 0, 0, 0, 0)
+  private var lastPresetIndex: Int = 0
+  private var lastRequestedBassBoost: Int = 0
+  private var lastHearingBoost: Boolean = false
+  private var lastDeEss: Boolean = false
+  private var lastSpatialAudio: Boolean = false
+
+  private val modeChangedListener: Any? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      AudioManager.OnModeChangedListener { mode ->
+        val active =
+          mode == AudioManager.MODE_IN_CALL ||
+            mode == AudioManager.MODE_IN_COMMUNICATION ||
+            mode == AudioManager.MODE_RINGTONE ||
+            isTelephonyCallActive()
+        if (_isCallAudioActive.value != active) {
+          _isCallAudioActive.value = active
+          reapplyLastProfile()
+        }
+      }
+    } else {
+      null
+    }
+
   init {
     reinitializeEffects()
+    val listener = modeChangedListener
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && listener is AudioManager.OnModeChangedListener) {
+      runCatching {
+        audioManager.addOnModeChangedListener(ContextCompat.getMainExecutor(context), listener)
+      }
+    }
   }
 
   fun reinitializeEffects() {
@@ -80,7 +192,7 @@ class Tat3020AudioEngine(context: Context) {
     var bassAvailable = false
     runCatching {
         val bb = BassBoost(0, 0)
-        bb.enabled = true
+        bb.enabled = false
         bassBoost = bb
         bassAvailable = bb.strengthSupported
       }
@@ -97,25 +209,50 @@ class Tat3020AudioEngine(context: Context) {
         errors.add("Loudness: ${e.javaClass.simpleName}: ${e.message ?: "blocked"}")
       }
 
-    _diagnostics.value =
-      AudioDiagnostics(
+    var virtAvailable = false
+    runCatching {
+        val v = Virtualizer(0, 0)
+        v.enabled = false
+        virtualizer = v
+        virtAvailable = v.strengthSupported
+      }
+      .onFailure { e ->
+        errors.add("Spatial: ${e.javaClass.simpleName}: ${e.message ?: "blocked"}")
+      }
+
+    _diagnostics.update { current ->
+      current.copy(
         equalizerAvailable = eqAvailable,
         bassBoostAvailable = bassAvailable,
         loudnessEnhancerAvailable = loudAvailable,
+        virtualizerAvailable = virtAvailable,
         globalSessionError = errors.takeIf { it.isNotEmpty() }?.joinToString(" | "),
         equalizerBandCount = bandCount,
         equalizerBandFreqHz = centerFreqs,
         devicePresets = devicePresets,
       )
+    }
+    reapplyLastProfile()
   }
 
   fun releaseEffects() {
     runCatching { equalizer?.release() }
     runCatching { bassBoost?.release() }
     runCatching { loudnessEnhancer?.release() }
+    runCatching { virtualizer?.release() }
     equalizer = null
     bassBoost = null
     loudnessEnhancer = null
+    virtualizer = null
+  }
+
+  fun refreshCallState(): Boolean {
+    val active = detectSystemCallActive()
+    if (_isCallAudioActive.value != active) {
+      _isCallAudioActive.value = active
+      reapplyLastProfile()
+    }
+    return active
   }
 
   fun setVolumePercent(percent: Int) {
@@ -155,7 +292,70 @@ class Tat3020AudioEngine(context: Context) {
     }
   }
 
-  fun applyFiveBandLevels(fiveBandsMb: List<Int>) {
+  fun applyAudioProfile(
+    mediaBandsMb: List<Int>,
+    selectedPresetIndex: Int,
+    bassBoostStrength: Int,
+    hearingBoostEnabled: Boolean,
+    deEssEnabled: Boolean,
+    spatialAudioEnabled: Boolean,
+  ) {
+    lastMediaBandsMb = if (mediaBandsMb.size == 5) mediaBandsMb else listOf(0, 0, 0, 0, 0)
+    lastPresetIndex = selectedPresetIndex
+    lastRequestedBassBoost = bassBoostStrength.coerceIn(0, 1000)
+    lastHearingBoost = hearingBoostEnabled
+    lastDeEss = deEssEnabled
+    lastSpatialAudio = spatialAudioEnabled
+
+    val callActive = detectSystemCallActive()
+    _isCallAudioActive.value = callActive
+
+    val computed =
+      AudioEqFormula.computeEffectiveProfile(
+        mediaBandsMb = lastMediaBandsMb,
+        selectedPresetIndex = lastPresetIndex,
+        isCallActive = callActive,
+        requestedBassBoost = lastRequestedBassBoost,
+        hearingBoostEnabled = lastHearingBoost,
+        deEssEnabled = lastDeEss,
+        spatialAudioEnabled = lastSpatialAudio,
+      )
+
+    applyFiveBandLevelsInternal(computed.effectiveBandsMb)
+    setBassBoostStrengthInternal(computed.effectiveBassBoost)
+    setSpatialStrengthInternal(computed.effectiveSpatialEnabled)
+
+    _diagnostics.update {
+      it.copy(
+        activeAudioProfile = computed.profileMode,
+        blockedDanceDuringCall = computed.blockedDanceDuringCall,
+      )
+    }
+  }
+
+  private fun reapplyLastProfile() {
+    val computed =
+      AudioEqFormula.computeEffectiveProfile(
+        mediaBandsMb = lastMediaBandsMb,
+        selectedPresetIndex = lastPresetIndex,
+        isCallActive = _isCallAudioActive.value,
+        requestedBassBoost = lastRequestedBassBoost,
+        hearingBoostEnabled = lastHearingBoost,
+        deEssEnabled = lastDeEss,
+        spatialAudioEnabled = lastSpatialAudio,
+      )
+    applyFiveBandLevelsInternal(computed.effectiveBandsMb)
+    setBassBoostStrengthInternal(computed.effectiveBassBoost)
+    setSpatialStrengthInternal(computed.effectiveSpatialEnabled)
+    _diagnostics.update {
+      it.copy(
+        activeAudioProfile = computed.profileMode,
+        blockedDanceDuringCall = computed.blockedDanceDuringCall,
+      )
+    }
+  }
+
+  private fun applyFiveBandLevelsInternal(fiveBandsMb: List<Int>) {
     if (fiveBandsMb.size != 5) return
     val eq = equalizer ?: return
     runCatching {
@@ -201,12 +401,20 @@ class Tat3020AudioEngine(context: Context) {
       .getOrNull()
   }
 
-  fun setBassBoostStrength(strength: Int) {
+  private fun setBassBoostStrengthInternal(strength: Int) {
     val bb = bassBoost ?: return
     val clamped = strength.coerceIn(0, 1000)
     runCatching {
       bb.setStrength(clamped.toShort())
       bb.enabled = clamped > 0
+    }
+  }
+
+  private fun setSpatialStrengthInternal(enabled: Boolean) {
+    val v = virtualizer ?: return
+    runCatching {
+      v.setStrength(if (enabled) 700.toShort() else 0.toShort())
+      v.enabled = enabled
     }
   }
 
@@ -226,6 +434,26 @@ class Tat3020AudioEngine(context: Context) {
 
   private fun readSystemMicMute(): Boolean {
     return runCatching { audioManager.isMicrophoneMute }.getOrDefault(false)
+  }
+
+  private fun detectSystemCallActive(): Boolean {
+    val mode = runCatching { audioManager.mode }.getOrDefault(AudioManager.MODE_NORMAL)
+    val audioInCall =
+      mode == AudioManager.MODE_IN_CALL ||
+        mode == AudioManager.MODE_IN_COMMUNICATION ||
+        mode == AudioManager.MODE_RINGTONE
+    return audioInCall || isTelephonyCallActive()
+  }
+
+  @SuppressLint("MissingPermission")
+  private fun isTelephonyCallActive(): Boolean {
+    val granted =
+      ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
+        PackageManager.PERMISSION_GRANTED
+    if (!granted) return false
+    @Suppress("DEPRECATION")
+    val state = runCatching { telephonyManager?.callState }.getOrNull() ?: TelephonyManager.CALL_STATE_IDLE
+    return state != TelephonyManager.CALL_STATE_IDLE
   }
 
   private fun interpolateGain(centerHz: Int, refFreqs: IntArray, gains: List<Int>): Int {

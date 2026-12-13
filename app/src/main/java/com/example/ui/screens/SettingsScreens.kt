@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -230,7 +231,11 @@ fun SettingsScreen(
                 modifier =
                   Modifier.size(22.dp)
                     .clip(CircleShape)
-                    .background(Color(preset.primaryHex))
+                    .background(
+                      Brush.linearGradient(
+                        listOf(Color(preset.primaryHex), Color(preset.secondaryHex)),
+                      ),
+                    )
                     .border(
                       width = if (selected) 2.5.dp else 1.dp,
                       color = if (selected) Color.White else palette.rimLight,
@@ -285,7 +290,11 @@ fun SettingsScreen(
                 modifier =
                   Modifier.size(24.dp)
                     .clip(RoundedCornerShape(7.dp))
-                    .background(Color(preset.primaryHex))
+                    .background(
+                      Brush.linearGradient(
+                        listOf(Color(preset.primaryHex), Color(preset.secondaryHex)),
+                      ),
+                    )
                     .border(
                       width = if (selected) 2.dp else 1.dp,
                       color = if (selected) Color.White else palette.rimLight,
@@ -436,8 +445,8 @@ fun HardwareCheckScreen(
       strings.hwEqualizer to report.equalizerOk,
       strings.hwBassBoost to report.bassBoostOk,
       strings.hwLoudness to report.loudnessBoostOk,
-      strings.hwLocationPerm to report.locationPermOk,
-      strings.hwCallPerm to report.callControlPermOk,
+      strings.hwVirtualizer to report.virtualizerOk,
+      strings.hwCallPerm to report.callAndLocationPermOk,
     )
 
   Column(
@@ -495,7 +504,7 @@ fun HardwareCheckScreen(
       Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
           text =
-            "${bleDiagnostics.activeTransport.name} · MTU ${bleDiagnostics.mtu} · RX=${bleDiagnostics.packetCount} · EQ=${audioDiagnostics.equalizerBandCount}b · ${bleDiagnostics.deviceAddress}",
+            "${bleDiagnostics.activeTransport.name} · MTU ${bleDiagnostics.mtu} · RX=${bleDiagnostics.packetCount} · EQ=${audioDiagnostics.equalizerBandCount}b (${audioDiagnostics.activeAudioProfile.name}) · ${bleDiagnostics.deviceAddress}",
           color = palette.textSecondary,
           fontSize = 11.sp,
           maxLines = 1,
@@ -537,7 +546,7 @@ fun AdvancedHexScreen(
   prefs: UserPreferences,
   hexLog: List<HexLogEntry>,
   rxPacketCount: Int,
-  onSaveCommands: (String, String, String, String, String) -> Unit,
+  onSaveCommands: (String, String, String, String) -> Unit,
   onSendHex: (String) -> Unit,
   onQueryNow: () -> Unit,
   onCopyLog: () -> String,
@@ -550,7 +559,6 @@ fun AdvancedHexScreen(
   val palette = LocalGlossyPalette.current
   val context = LocalContext.current
 
-  var unlockCmd by remember(prefs.savedUnlockCommand) { mutableStateOf(prefs.savedUnlockCommand) }
   var leftOnCmd by remember(prefs.savedLeftTouchOnCmd) { mutableStateOf(prefs.savedLeftTouchOnCmd) }
   var leftOffCmd by remember(prefs.savedLeftTouchOffCmd) { mutableStateOf(prefs.savedLeftTouchOffCmd) }
   var rightOnCmd by remember(prefs.savedRightTouchOnCmd) { mutableStateOf(prefs.savedRightTouchOnCmd) }
@@ -600,13 +608,6 @@ fun AdvancedHexScreen(
           )
         }
         if (showSavedEditor) {
-          OutlinedTextField(
-            value = unlockCmd,
-            onValueChange = { unlockCmd = it },
-            label = { Text(strings.advUnlockCmd, fontSize = 10.sp) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-          )
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -646,7 +647,7 @@ fun AdvancedHexScreen(
             )
           }
           Button(
-            onClick = { onSaveCommands(unlockCmd, leftOnCmd, leftOffCmd, rightOnCmd, rightOffCmd) },
+            onClick = { onSaveCommands(leftOnCmd, leftOffCmd, rightOnCmd, rightOffCmd) },
             modifier = Modifier.fillMaxWidth().height(40.dp).testTag("save_unverified_cmds_button"),
           ) { Text(strings.save) }
         }

@@ -390,7 +390,7 @@ fun AnimatedAudioVisualizer(
         drawRoundRect(
           brush =
             Brush.verticalGradient(
-              listOf(palette.accentSecondary, palette.accentPrimary),
+              listOf(palette.accentPrimary, palette.accentSecondary),
             ),
           topLeft = Offset(x, top),
           size = Size(barWidth, barH),

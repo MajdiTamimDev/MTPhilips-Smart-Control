@@ -6,17 +6,20 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
-import android.provider.AlarmClock
+import android.provider.CallLog
+import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
 import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
 import android.view.KeyEvent
 import androidx.core.content.ContextCompat
+import com.example.model.CallAudioRoute
 import com.example.model.ThemePreset
 import java.io.File
 
@@ -27,6 +30,9 @@ data class PermissionStatusItem(
 )
 
 class DeviceActionsHelper(private val context: Context) {
+
+  private val audioManager: AudioManager?
+    get() = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
   fun requiredRuntimePermissions(): List<String> {
     val list = mutableListOf<String>()
@@ -89,6 +95,42 @@ class DeviceActionsHelper(private val context: Context) {
     return "dialer"
   }
 
+  fun dialNumber(phoneNumber: String): Boolean {
+    val clean = phoneNumber.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+    val uri = if (clean.isNotEmpty()) Uri.parse("tel:${Uri.encode(clean)}") else Uri.parse("tel:")
+    val intent = Intent(Intent.ACTION_DIAL, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+    return runCatching { context.startActivity(intent); true }.getOrDefault(false)
+  }
+
+  fun openCallLog(): Boolean {
+    val typedIntent =
+      Intent(Intent.ACTION_VIEW).apply {
+        type = CallLog.Calls.CONTENT_TYPE
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+    if (runCatching { context.startActivity(typedIntent); true }.getOrDefault(false)) {
+      return true
+    }
+    val uriIntent =
+      Intent(Intent.ACTION_VIEW, CallLog.Calls.CONTENT_URI).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+    if (runCatching { context.startActivity(uriIntent); true }.getOrDefault(false)) {
+      return true
+    }
+    val dialFallback =
+      Intent(Intent.ACTION_DIAL).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+    return runCatching { context.startActivity(dialFallback); true }.getOrDefault(false)
+  }
+
+  fun openContacts(): Boolean {
+    val intent =
+      Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+    return runCatching { context.startActivity(intent); true }.getOrDefault(false)
+  }
+
   @SuppressLint("MissingPermission")
   fun endActiveCall(): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
@@ -98,43 +140,106 @@ class DeviceActionsHelper(private val context: Context) {
     return runCatching { telecom.endCall() }.getOrDefault(false)
   }
 
+  fun currentAudioRoute(): CallAudioRoute {
+    val am = audioManager ?: return CallAudioRoute.EARPIECE
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      val active = runCatching { am.communicationDevice }.getOrNull()
+      return when (active?.type) {
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        AudioDeviceInfo.TYPE_BLE_HEADSET,
+        AudioDeviceInfo.TYPE_HEARING_AID -> CallAudioRoute.BLUETOOTH
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> CallAudioRoute.SPEAKER
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> CallAudioRoute.EARPIECE
+        else -> {
+          val hasBt =
+            runCatching { am.availableCommunicationDevices }.getOrNull()?.any {
+              it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+            } == true
+          if (hasBt) CallAudioRoute.BLUETOOTH else CallAudioRoute.EARPIECE
+        }
+      }
+    }
+    @Suppress("DEPRECATION")
+    return when {
+      am.isSpeakerphoneOn -> CallAudioRoute.SPEAKER
+      am.isBluetoothScoOn -> CallAudioRoute.BLUETOOTH
+      else -> CallAudioRoute.EARPIECE
+    }
+  }
+
+  fun cycleAudioRoute(): CallAudioRoute {
+    val am = audioManager ?: return CallAudioRoute.EARPIECE
+    val next =
+      when (currentAudioRoute()) {
+        CallAudioRoute.BLUETOOTH -> CallAudioRoute.SPEAKER
+        CallAudioRoute.SPEAKER -> CallAudioRoute.EARPIECE
+        CallAudioRoute.EARPIECE -> CallAudioRoute.BLUETOOTH
+      }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      val devices = runCatching { am.availableCommunicationDevices }.getOrNull().orEmpty()
+      val target =
+        when (next) {
+          CallAudioRoute.BLUETOOTH ->
+            devices.firstOrNull {
+              it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+            }
+          CallAudioRoute.SPEAKER ->
+            devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+          CallAudioRoute.EARPIECE ->
+            devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+        }
+      if (target != null) {
+        runCatching { am.setCommunicationDevice(target) }
+        return next
+      }
+      // If requested route (e.g. Bluetooth) isn't currently an active communication device, pick next available
+      val fallback =
+        devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+          ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+      if (fallback != null) {
+        runCatching { am.setCommunicationDevice(fallback) }
+        return if (fallback.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+          CallAudioRoute.SPEAKER
+        } else {
+          CallAudioRoute.EARPIECE
+        }
+      }
+      runCatching { am.clearCommunicationDevice() }
+      return currentAudioRoute()
+    } else {
+      @Suppress("DEPRECATION")
+      runCatching {
+        when (next) {
+          CallAudioRoute.BLUETOOTH -> {
+            am.isSpeakerphoneOn = false
+            am.startBluetoothSco()
+            am.isBluetoothScoOn = true
+          }
+          CallAudioRoute.SPEAKER -> {
+            am.stopBluetoothSco()
+            am.isBluetoothScoOn = false
+            am.isSpeakerphoneOn = true
+          }
+          CallAudioRoute.EARPIECE -> {
+            am.stopBluetoothSco()
+            am.isBluetoothScoOn = false
+            am.isSpeakerphoneOn = false
+          }
+        }
+      }
+      return next
+    }
+  }
+
   fun sendMediaKey(keyCode: Int) {
-    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+    val am = audioManager ?: return
     val now = SystemClock.uptimeMillis()
     runCatching {
       am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
       am.dispatchMediaKeyEvent(KeyEvent(now, now + 10, KeyEvent.ACTION_UP, keyCode, 0))
     }
-  }
-
-  fun openCamera(): Boolean {
-    val intents =
-      listOf(
-        Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
-        Intent(MediaStore.ACTION_IMAGE_CAPTURE),
-      )
-    for (intent in intents) {
-      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) {
-        return true
-      }
-    }
-    return false
-  }
-
-  fun openTimer(): Boolean {
-    val intents =
-      listOf(
-        Intent(AlarmClock.ACTION_SHOW_TIMERS),
-        Intent(AlarmClock.ACTION_SET_TIMER),
-      )
-    for (intent in intents) {
-      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) {
-        return true
-      }
-    }
-    return false
   }
 
   fun openMusicApp(): Boolean {

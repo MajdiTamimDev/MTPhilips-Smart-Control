@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
@@ -56,13 +55,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AppTab
-import com.example.model.BleConnectionState
 import com.example.model.RefreshRateOption
 import com.example.ui.MainViewModel
 import com.example.ui.i18n.resolveStrings
 import com.example.ui.screens.AdvancedHexScreen
 import com.example.ui.screens.CallsScreen
-import com.example.ui.screens.CaseScreen
 import com.example.ui.screens.HardwareCheckScreen
 import com.example.ui.screens.MediaScreen
 import com.example.ui.screens.PermissionsScreen
@@ -149,6 +146,8 @@ private fun MainAppRoot(
   val bleDiag by viewModel.bleDiagnostics.collectAsStateWithLifecycle()
   val audioDiag by viewModel.audioDiagnostics.collectAsStateWithLifecycle()
   val isMicMuted by viewModel.isMicMuted.collectAsStateWithLifecycle()
+  val isCallAudioActive by viewModel.isCallAudioActive.collectAsStateWithLifecycle()
+  val callAudioRoute by viewModel.callAudioRoute.collectAsStateWithLifecycle()
   val hardwareReport by viewModel.hardwareReport.collectAsStateWithLifecycle()
   val permissionStatuses by viewModel.permissionStatuses.collectAsStateWithLifecycle()
   val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
@@ -220,7 +219,7 @@ private fun MainAppRoot(
           prefs = prefs,
           hexLog = hexLog,
           rxPacketCount = bleDiag.packetCount,
-          onSaveCommands = viewModel::saveUnverifiedCommands,
+          onSaveCommands = viewModel::saveTouchCommands,
           onSendHex = viewModel::sendCustomHex,
           onQueryNow = viewModel::queryNow,
           onCopyLog = viewModel::formatHexLogForCopy,
@@ -269,7 +268,7 @@ private fun MainAppRoot(
             }
           }
 
-          // Top Tab Switcher under title bar (Calls / Media / Case)
+          // Top 2-Tab Switcher under title bar (Calls / Media only)
           Row(
             modifier =
               Modifier.fillMaxWidth()
@@ -294,13 +293,6 @@ private fun MainAppRoot(
               onClick = { viewModel.selectTab(AppTab.MEDIA) },
               modifier = Modifier.weight(1f).testTag("tab_media"),
             )
-            TopTabItem(
-              label = strings.tabCase,
-              icon = Icons.Rounded.Headphones,
-              selected = currentTab == AppTab.CASE,
-              onClick = { viewModel.selectTab(AppTab.CASE) },
-              modifier = Modifier.weight(1f).testTag("tab_case"),
-            )
           }
 
           Spacer(Modifier.height(10.dp))
@@ -316,72 +308,65 @@ private fun MainAppRoot(
                   activeTransport = activeTransport,
                   deviceName = deviceName,
                   isMicMuted = isMicMuted,
+                  isCallAudioActive = isCallAudioActive,
+                  callAudioRoute = callAudioRoute,
+                  volumePercent = prefs.volumePercent,
+                  ancMode = ancMode,
                   onReconnect = viewModel::reconnectBle,
                   onRenameEarbuds = viewModel::renameEarbuds,
+                  onDialNumber = viewModel::onDialNumber,
+                  onOpenCallLog = viewModel::onOpenCallLog,
+                  onOpenContacts = viewModel::onOpenContacts,
+                  onCycleAudioRoute = viewModel::onCycleAudioRoute,
                   onCall = viewModel::onCallButton,
                   onToggleMute = viewModel::onToggleMicMute,
                   onEndCall = viewModel::onEndCall,
+                  onVolumeChange = viewModel::setVolumePercent,
+                  onAncSelect = viewModel::setAncMode,
                 )
 
               AppTab.MEDIA ->
                 MediaScreen(
                   strings = strings,
-                  volumePercent = prefs.volumePercent,
-                  ancMode = ancMode,
-                  gameMode = gameMode,
-                  isConnected = connectionState == BleConnectionState.CONNECTED,
-                  onPrev = viewModel::sendPrevTrack,
-                  onPlayPause = viewModel::sendPlayPause,
-                  onNext = viewModel::sendNextTrack,
-                  onOpenMusicApp = viewModel::openMusicApp,
-                  onVolumeChange = viewModel::setVolumePercent,
-                  onAncSelect = viewModel::setAncMode,
-                  onGameModeToggle = viewModel::toggleGameMode,
-                )
-
-              AppTab.CASE ->
-                CaseScreen(
-                  strings = strings,
-                  battery = battery,
                   connectionState = connectionState,
                   volumePercent = prefs.volumePercent,
                   ancMode = ancMode,
                   gameMode = gameMode,
                   ringState = ringState,
+                  leftTouchEnabled = prefs.leftTouchEnabled,
+                  rightTouchEnabled = prefs.rightTouchEnabled,
                   eqPresetIndex = prefs.eqPresetIndex,
                   eqBandsMb = prefs.eqBandLevelsMillibels,
                   bassBoost = prefs.bassBoostStrength,
+                  hearingBoostEnabled = prefs.hearingBoostEnabled,
+                  deEssEnabled = prefs.deEssEnabled,
+                  spatialAudioEnabled = prefs.spatialAudioEnabled,
+                  customPresets = prefs.customPresets,
+                  isCallAudioActive = isCallAudioActive,
                   audioDiagnostics = audioDiag,
                   savedLocation = prefs.savedLocation,
-                  savedUnlockCmdSet = prefs.savedUnlockCommand.isNotBlank(),
-                  leftTouchEnabled = prefs.leftTouchEnabled,
-                  rightTouchEnabled = prefs.rightTouchEnabled,
-                  masterTouchEnabled = prefs.touchControlsEnabled,
-                  hasCustomLeftTouchHex =
-                    prefs.savedLeftTouchOnCmd.isNotBlank() || prefs.savedLeftTouchOffCmd.isNotBlank(),
-                  hasCustomRightTouchHex =
-                    prefs.savedRightTouchOnCmd.isNotBlank() || prefs.savedRightTouchOffCmd.isNotBlank(),
-                  onSetLeftTouch = viewModel::setLeftTouch,
-                  onSetRightTouch = viewModel::setRightTouch,
-                  onSetMasterTouch = viewModel::setTouchControls,
-                  onUnlockScreen = viewModel::unlockCaseScreen,
-                  onVolumeChange = viewModel::setVolumePercent,
                   onPrev = viewModel::sendPrevTrack,
                   onPlayPause = viewModel::sendPlayPause,
                   onNext = viewModel::sendNextTrack,
                   onOpenMusicApp = viewModel::openMusicApp,
+                  onVolumeChange = viewModel::setVolumePercent,
                   onAncSelect = viewModel::setAncMode,
-                  onSelectCustomEq = viewModel::selectCustomEqPreset,
-                  onSelectDeviceEq = viewModel::selectDeviceEqPreset,
+                  onSelectPhilipsEq = viewModel::selectPhilipsEqPreset,
+                  onSelectCustomSlot = viewModel::selectCustomSlotPreset,
+                  onSaveCurrentToSlot = viewModel::saveCurrentEqToSlot,
+                  onRenameCustomSlot = viewModel::renameCustomSlot,
                   onSetEqBand = viewModel::setEqBand,
                   onSetBassBoost = viewModel::setBassBoost,
-                  onSaveLocationNow = { viewModel.saveCurrentLocationNow() },
-                  onOpenMaps = viewModel::openSavedLocationInMaps,
+                  onToggleHearingBoost = viewModel::toggleHearingBoost,
+                  onToggleDeEss = viewModel::toggleDeEss,
+                  onToggleSpatialAudio = viewModel::toggleSpatialAudio,
+                  onToggleLeftTouch = viewModel::setLeftTouch,
+                  onToggleRightTouch = viewModel::setRightTouch,
+                  onGameModeToggle = viewModel::toggleGameMode,
                   onRingOn = { viewModel.setFindRing(true) },
                   onRingOff = { viewModel.setFindRing(false) },
-                  onOpenCamera = viewModel::openCamera,
-                  onOpenTimer = viewModel::openTimer,
-                  onGameModeToggle = viewModel::toggleGameMode,
+                  onSaveLocationNow = { viewModel.saveCurrentLocationNow() },
+                  onOpenMaps = viewModel::openSavedLocationInMaps,
                 )
             }
           }
@@ -413,7 +398,7 @@ private fun TopTabItem(
         .clip(shape)
         .background(
           if (selected) {
-            Brush.verticalGradient(listOf(palette.accentSecondary, palette.accentPrimary))
+            palette.spectralBrush
           } else {
             Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
           },

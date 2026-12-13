@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppLanguage
+import com.example.model.CustomPresetSlot
 import com.example.model.DisplayMode
 import com.example.model.RefreshRateOption
 import com.example.model.SavedLocation
@@ -32,7 +33,6 @@ class AppPreferencesRepository(private val context: Context) {
     val CUSTOM_G = intPreferencesKey("custom_g")
     val CUSTOM_B = intPreferencesKey("custom_b")
     val LAUNCHER_ICON_ID = stringPreferencesKey("launcher_icon_id")
-    val SAVED_UNLOCK_CMD = stringPreferencesKey("saved_unlock_cmd")
     val SAVED_TOUCH_ON_CMD = stringPreferencesKey("saved_touch_on_cmd")
     val SAVED_TOUCH_OFF_CMD = stringPreferencesKey("saved_touch_off_cmd")
     val SAVED_LEFT_TOUCH_ON_CMD = stringPreferencesKey("saved_left_touch_on_cmd")
@@ -49,6 +49,12 @@ class AppPreferencesRepository(private val context: Context) {
     val EQ_PRESET_INDEX = intPreferencesKey("eq_preset_index")
     val EQ_BANDS = stringPreferencesKey("eq_bands")
     val BASS_BOOST = intPreferencesKey("bass_boost")
+    val HEARING_BOOST = booleanPreferencesKey("hearing_boost")
+    val DE_ESS = booleanPreferencesKey("de_ess")
+    val SPATIAL_AUDIO = booleanPreferencesKey("spatial_audio")
+
+    fun customPresetNameKey(slot: Int) = stringPreferencesKey("custom_eq_name_$slot")
+    fun customPresetBandsKey(slot: Int) = stringPreferencesKey("custom_eq_bands_$slot")
   }
 
   val preferencesFlow: Flow<UserPreferences> =
@@ -68,6 +74,20 @@ class AppPreferencesRepository(private val context: Context) {
           ?.mapNotNull { it.trim().toIntOrNull() }
           ?.takeIf { it.size == 5 } ?: listOf(0, 0, 0, 0, 0)
 
+      val defaultSlots = CustomPresetSlot.defaults()
+      val customSlots =
+        defaultSlots.map { def ->
+          val savedName = prefs[Keys.customPresetNameKey(def.index)]?.takeIf { it.isNotBlank() } ?: def.name
+          val savedBands =
+            prefs[Keys.customPresetBandsKey(def.index)]
+              ?.split(",")
+              ?.mapNotNull { it.trim().toIntOrNull() }
+              ?.takeIf { it.size == 5 } ?: def.bandsMb
+          CustomPresetSlot(index = def.index, name = savedName, bandsMb = savedBands)
+        }
+
+      val resolvedIcon = ThemePreset.fromId(prefs[Keys.LAUNCHER_ICON_ID] ?: ThemePreset.SPECTRAL_CYAN_VIOLET.id).id
+
       UserPreferences(
         language =
           prefs[Keys.LANGUAGE]?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
@@ -79,12 +99,11 @@ class AppPreferencesRepository(private val context: Context) {
           prefs[Keys.REFRESH_RATE]?.let {
             runCatching { RefreshRateOption.valueOf(it) }.getOrNull()
           } ?: RefreshRateOption.AUTO,
-        themePreset = ThemePreset.fromId(prefs[Keys.THEME_ID] ?: ThemePreset.SAPPHIRE.id),
-        customRed = prefs[Keys.CUSTOM_R] ?: 37,
-        customGreen = prefs[Keys.CUSTOM_G] ?: 99,
-        customBlue = prefs[Keys.CUSTOM_B] ?: 235,
-        launcherIconId = prefs[Keys.LAUNCHER_ICON_ID] ?: ThemePreset.SAPPHIRE.id,
-        savedUnlockCommand = prefs[Keys.SAVED_UNLOCK_CMD] ?: "",
+        themePreset = ThemePreset.fromId(prefs[Keys.THEME_ID] ?: ThemePreset.SPECTRAL_CYAN_VIOLET.id),
+        customRed = prefs[Keys.CUSTOM_R] ?: 6,
+        customGreen = prefs[Keys.CUSTOM_G] ?: 182,
+        customBlue = prefs[Keys.CUSTOM_B] ?: 212,
+        launcherIconId = resolvedIcon,
         savedTouchOnCommand = prefs[Keys.SAVED_TOUCH_ON_CMD] ?: "",
         savedTouchOffCommand = prefs[Keys.SAVED_TOUCH_OFF_CMD] ?: "",
         savedLeftTouchOnCmd = prefs[Keys.SAVED_LEFT_TOUCH_ON_CMD] ?: "",
@@ -99,6 +118,10 @@ class AppPreferencesRepository(private val context: Context) {
         eqPresetIndex = prefs[Keys.EQ_PRESET_INDEX] ?: 0,
         eqBandLevelsMillibels = bandList,
         bassBoostStrength = (prefs[Keys.BASS_BOOST] ?: 0).coerceIn(0, 1000),
+        hearingBoostEnabled = prefs[Keys.HEARING_BOOST] ?: false,
+        deEssEnabled = prefs[Keys.DE_ESS] ?: false,
+        spatialAudioEnabled = prefs[Keys.SPATIAL_AUDIO] ?: false,
+        customPresets = customSlots,
       )
     }
 
@@ -131,15 +154,13 @@ class AppPreferencesRepository(private val context: Context) {
     context.dataStore.edit { it[Keys.LAUNCHER_ICON_ID] = iconId }
   }
 
-  suspend fun setSavedCommands(
-    unlock: String,
+  suspend fun setSavedTouchCommands(
     leftTouchOn: String,
     leftTouchOff: String,
     rightTouchOn: String,
     rightTouchOff: String,
   ) {
     context.dataStore.edit {
-      it[Keys.SAVED_UNLOCK_CMD] = unlock.trim()
       it[Keys.SAVED_LEFT_TOUCH_ON_CMD] = leftTouchOn.trim()
       it[Keys.SAVED_LEFT_TOUCH_OFF_CMD] = leftTouchOff.trim()
       it[Keys.SAVED_RIGHT_TOUCH_ON_CMD] = rightTouchOn.trim()
@@ -190,6 +211,29 @@ class AppPreferencesRepository(private val context: Context) {
       it[Keys.EQ_PRESET_INDEX] = eqPresetIndex
       it[Keys.EQ_BANDS] = bandLevels.joinToString(",")
       it[Keys.BASS_BOOST] = bassBoost.coerceIn(0, 1000)
+    }
+  }
+
+  suspend fun setAudioEnhancements(
+    hearingBoost: Boolean,
+    deEss: Boolean,
+    spatialAudio: Boolean,
+  ) {
+    context.dataStore.edit {
+      it[Keys.HEARING_BOOST] = hearingBoost
+      it[Keys.DE_ESS] = deEss
+      it[Keys.SPATIAL_AUDIO] = spatialAudio
+    }
+  }
+
+  suspend fun saveCustomPresetSlot(slotIndex: Int, name: String, bandsMb: List<Int>) {
+    if (slotIndex !in 0..5 || bandsMb.size != 5) return
+    val cleanName = name.trim().ifEmpty { "Preset ${slotIndex + 1}" }
+    context.dataStore.edit {
+      it[Keys.customPresetNameKey(slotIndex)] = cleanName
+      it[Keys.customPresetBandsKey(slotIndex)] = bandsMb.map { b -> b.coerceIn(-1200, 1200) }.joinToString(",")
+      it[Keys.EQ_PRESET_INDEX] = 6 + slotIndex
+      it[Keys.EQ_BANDS] = bandsMb.map { b -> b.coerceIn(-1200, 1200) }.joinToString(",")
     }
   }
 }

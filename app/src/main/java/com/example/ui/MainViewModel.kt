@@ -15,6 +15,7 @@ import com.example.model.AudioDiagnostics
 import com.example.model.BatteryState
 import com.example.model.BleConnectionState
 import com.example.model.BleDiagnostics
+import com.example.model.CallAudioRoute
 import com.example.model.DisplayMode
 import com.example.model.HexLogEntry
 import com.example.model.RefreshRateOption
@@ -24,11 +25,13 @@ import com.example.model.TransportType
 import com.example.model.UserPreferences
 import com.example.system.PermissionStatusItem
 import com.example.ui.i18n.resolveStrings
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class HardwareCheckReport(
@@ -42,8 +45,8 @@ data class HardwareCheckReport(
   val equalizerOk: Boolean = false,
   val bassBoostOk: Boolean = false,
   val loudnessBoostOk: Boolean = false,
-  val locationPermOk: Boolean = false,
-  val callControlPermOk: Boolean = false,
+  val virtualizerOk: Boolean = false,
+  val callAndLocationPermOk: Boolean = false,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -71,9 +74,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val bleDiagnostics: StateFlow<BleDiagnostics> = ble.diagnostics
   val audioDiagnostics: StateFlow<AudioDiagnostics> = audio.diagnostics
   val isMicMuted: StateFlow<Boolean> = audio.isMicMuted
+  val isCallAudioActive: StateFlow<Boolean> = audio.isCallAudioActive
 
   private val _currentTab = MutableStateFlow(AppTab.CALLS)
   val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
+
+  private val _callAudioRoute = MutableStateFlow(actions.currentAudioRoute())
+  val callAudioRoute: StateFlow<CallAudioRoute> = _callAudioRoute.asStateFlow()
 
   private val _toastMessage = MutableStateFlow<String?>(null)
   val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
@@ -86,12 +93,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   init {
     refreshHardwareCheck()
-    // Apply saved audio levels gracefully on startup
+    // Apply saved volume, EQ preset/bands, and enhancements with automatic Call vs Media profile switching
     viewModelScope.launch {
       prefsRepo.preferencesFlow.collect { p ->
         audio.setVolumePercent(p.volumePercent)
-        audio.applyFiveBandLevels(p.eqBandLevelsMillibels)
-        audio.setBassBoostStrength(p.bassBoostStrength)
+        audio.applyAudioProfile(
+          mediaBandsMb = p.eqBandLevelsMillibels,
+          selectedPresetIndex = p.eqPresetIndex,
+          bassBoostStrength = p.bassBoostStrength,
+          hearingBoostEnabled = p.hearingBoostEnabled,
+          deEssEnabled = p.deEssEnabled,
+          spatialAudioEnabled = p.spatialAudioEnabled,
+        )
+      }
+    }
+    // Lightweight monitor to keep Call/Media EQ switching & call audio route synced across all Android versions
+    viewModelScope.launch {
+      while (isActive) {
+        audio.refreshCallState()
+        audio.refreshMicMuteState()
+        _callAudioRoute.value = actions.currentAudioRoute()
+        delay(2_000L)
       }
     }
   }
@@ -100,6 +122,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun selectTab(tab: AppTab) {
     _currentTab.value = tab
+    audio.refreshCallState()
   }
 
   fun clearToast() {
@@ -130,9 +153,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ble.disconnect()
   }
 
-  // Calls page actions
+  // Calls page actions & Call Utilities
   fun onCallButton() {
     actions.answerOrOpenDialer()
+    audio.refreshCallState()
+  }
+
+  fun onDialNumber(number: String) {
+    if (!actions.dialNumber(number)) {
+      showToast(currentStrings().msgAppNotFound)
+    }
+    audio.refreshCallState()
+  }
+
+  fun onOpenCallLog() {
+    if (!actions.openCallLog()) {
+      showToast(currentStrings().msgAppNotFound)
+    }
+  }
+
+  fun onOpenContacts() {
+    if (!actions.openContacts()) {
+      showToast(currentStrings().msgAppNotFound)
+    }
+  }
+
+  fun onCycleAudioRoute() {
+    _callAudioRoute.value = actions.cycleAudioRoute()
   }
 
   fun onToggleMicMute() {
@@ -141,6 +188,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun onEndCall() {
     actions.endActiveCall()
+    audio.refreshCallState()
   }
 
   // Media & Audio actions
@@ -154,14 +202,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     if (!actions.openMusicApp()) showToast(currentStrings().msgAppNotFound)
   }
 
-  fun openCamera() {
-    if (!actions.openCamera()) showToast(currentStrings().msgAppNotFound)
-  }
-
-  fun openTimer() {
-    if (!actions.openTimer()) showToast(currentStrings().msgAppNotFound)
-  }
-
   fun setVolumePercent(percent: Int) {
     val clamped = percent.coerceIn(0, 150)
     audio.setVolumePercent(clamped)
@@ -171,20 +211,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun selectCustomEqPreset(index: Int) {
-    val preset = EqPresetsCatalog.customPresets.getOrNull(index) ?: return
-    audio.applyFiveBandLevels(preset.bandsMb)
+  fun selectPhilipsEqPreset(index: Int) {
+    val preset = EqPresetsCatalog.philipsPresets.getOrNull(index) ?: return
     val p = preferences.value
+    audio.applyAudioProfile(
+      mediaBandsMb = preset.bandsMb,
+      selectedPresetIndex = index,
+      bassBoostStrength = p.bassBoostStrength,
+      hearingBoostEnabled = p.hearingBoostEnabled,
+      deEssEnabled = p.deEssEnabled,
+      spatialAudioEnabled = p.spatialAudioEnabled,
+    )
+    if (audio.isCallAudioActive.value && index == EqPresetsCatalog.DANCE_PRESET_INDEX) {
+      showToast(currentStrings().danceBlockedCallNote)
+    }
     viewModelScope.launch {
       prefsRepo.saveAudioSettings(p.volumePercent, index, preset.bandsMb, p.bassBoostStrength)
     }
   }
 
-  fun selectDeviceEqPreset(devicePresetIndex: Int) {
-    val mapped = audio.applyDevicePreset(devicePresetIndex) ?: return
+  fun selectCustomSlotPreset(slotIndex: Int) {
+    val p = preferences.value
+    val slot = p.customPresets.getOrNull(slotIndex) ?: return
+    val presetId = 6 + slotIndex
+    audio.applyAudioProfile(
+      mediaBandsMb = slot.bandsMb,
+      selectedPresetIndex = presetId,
+      bassBoostStrength = p.bassBoostStrength,
+      hearingBoostEnabled = p.hearingBoostEnabled,
+      deEssEnabled = p.deEssEnabled,
+      spatialAudioEnabled = p.spatialAudioEnabled,
+    )
+    viewModelScope.launch {
+      prefsRepo.saveAudioSettings(p.volumePercent, presetId, slot.bandsMb, p.bassBoostStrength)
+    }
+  }
+
+  fun saveCurrentEqToSlot(slotIndex: Int, slotName: String) {
     val p = preferences.value
     viewModelScope.launch {
-      prefsRepo.saveAudioSettings(p.volumePercent, -1, mapped, p.bassBoostStrength)
+      prefsRepo.saveCustomPresetSlot(slotIndex, slotName, p.eqBandLevelsMillibels)
+      showToast(currentStrings().msgPresetSaved)
+    }
+  }
+
+  fun renameCustomSlot(slotIndex: Int, newName: String) {
+    val p = preferences.value
+    val slot = p.customPresets.getOrNull(slotIndex) ?: return
+    viewModelScope.launch {
+      prefsRepo.saveCustomPresetSlot(slotIndex, newName, slot.bandsMb)
+      showToast(currentStrings().msgPresetSaved)
     }
   }
 
@@ -193,7 +269,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val updated = p.eqBandLevelsMillibels.toMutableList()
     if (bandIndex in updated.indices) {
       updated[bandIndex] = millibels.coerceIn(-1200, 1200)
-      audio.applyFiveBandLevels(updated)
+      audio.applyAudioProfile(
+        mediaBandsMb = updated,
+        selectedPresetIndex = -1,
+        bassBoostStrength = p.bassBoostStrength,
+        hearingBoostEnabled = p.hearingBoostEnabled,
+        deEssEnabled = p.deEssEnabled,
+        spatialAudioEnabled = p.spatialAudioEnabled,
+      )
       viewModelScope.launch {
         prefsRepo.saveAudioSettings(p.volumePercent, -1, updated, p.bassBoostStrength)
       }
@@ -202,10 +285,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun setBassBoost(strength: Int) {
     val clamped = strength.coerceIn(0, 1000)
-    audio.setBassBoostStrength(clamped)
     val p = preferences.value
+    audio.applyAudioProfile(
+      mediaBandsMb = p.eqBandLevelsMillibels,
+      selectedPresetIndex = p.eqPresetIndex,
+      bassBoostStrength = clamped,
+      hearingBoostEnabled = p.hearingBoostEnabled,
+      deEssEnabled = p.deEssEnabled,
+      spatialAudioEnabled = p.spatialAudioEnabled,
+    )
     viewModelScope.launch {
       prefsRepo.saveAudioSettings(p.volumePercent, p.eqPresetIndex, p.eqBandLevelsMillibels, clamped)
+    }
+  }
+
+  fun toggleHearingBoost() {
+    val p = preferences.value
+    viewModelScope.launch {
+      prefsRepo.setAudioEnhancements(!p.hearingBoostEnabled, p.deEssEnabled, p.spatialAudioEnabled)
+    }
+  }
+
+  fun toggleDeEss() {
+    val p = preferences.value
+    viewModelScope.launch {
+      prefsRepo.setAudioEnhancements(p.hearingBoostEnabled, !p.deEssEnabled, p.spatialAudioEnabled)
+    }
+  }
+
+  fun toggleSpatialAudio() {
+    val p = preferences.value
+    viewModelScope.launch {
+      prefsRepo.setAudioEnhancements(p.hearingBoostEnabled, p.deEssEnabled, !p.spatialAudioEnabled)
     }
   }
 
@@ -232,22 +343,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       return
     }
     ble.setFindRing(enabled)
-  }
-
-  // Unlock case screen (requires custom saved hex if not yet mapped)
-  fun unlockCaseScreen() {
-    val cmd = preferences.value.savedUnlockCommand
-    if (cmd.isBlank()) {
-      showToast(currentStrings().commandNotSet)
-      return
-    }
-    if (connectionState.value != BleConnectionState.CONNECTED) {
-      showToast(currentStrings().notConnectedWarning)
-      return
-    }
-    if (!ble.sendHexCommand(cmd, "Unlock case screen")) {
-      showToast(currentStrings().msgInvalidHex)
-    }
   }
 
   fun setLeftTouch(enabled: Boolean) {
@@ -331,20 +426,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun saveUnverifiedCommands(
-    unlockHex: String,
+  fun saveTouchCommands(
     leftOnHex: String,
     leftOffHex: String,
     rightOnHex: String,
     rightOffHex: String,
   ) {
-    val inputs = listOf(unlockHex, leftOnHex, leftOffHex, rightOnHex, rightOffHex).filter { it.isNotBlank() }
+    val inputs = listOf(leftOnHex, leftOffHex, rightOnHex, rightOffHex).filter { it.isNotBlank() }
     if (inputs.any { RcspProtocol.hexToBytes(it) == null }) {
       showToast(currentStrings().msgInvalidHex)
       return
     }
     viewModelScope.launch {
-      prefsRepo.setSavedCommands(unlockHex, leftOnHex, leftOffHex, rightOnHex, rightOffHex)
+      prefsRepo.setSavedTouchCommands(leftOnHex, leftOffHex, rightOnHex, rightOffHex)
       showToast(currentStrings().msgCommandsSaved)
     }
   }
@@ -443,6 +537,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun refreshHardwareCheck() {
     audio.reinitializeEffects()
     audio.refreshMicMuteState()
+    audio.refreshCallState()
+    _callAudioRoute.value = actions.currentAudioRoute()
     val bleDiag = ble.diagnostics.value
     val audDiag = audio.diagnostics.value
     val connected = ble.connectionState.value == BleConnectionState.CONNECTED
@@ -460,8 +556,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         equalizerOk = audDiag.equalizerAvailable,
         bassBoostOk = audDiag.bassBoostAvailable,
         loudnessBoostOk = audDiag.loudnessEnhancerAvailable,
-        locationPermOk = actions.hasLocationPermission(),
-        callControlPermOk = actions.hasCallControlPermission(),
+        virtualizerOk = audDiag.virtualizerAvailable,
+        callAndLocationPermOk = actions.hasCallControlPermission() && actions.hasLocationPermission(),
       )
 
     _permissionStatuses.value =
