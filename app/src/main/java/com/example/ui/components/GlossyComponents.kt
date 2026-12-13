@@ -267,6 +267,7 @@ fun GlossyBigButton(
 fun AnimatedAudioVisualizer(
   isActive: Boolean,
   modifier: Modifier = Modifier,
+  onClick: (() -> Unit)? = null,
 ) {
   val palette = LocalGlossyPalette.current
   val transition = rememberInfiniteTransition(label = "visualizer")
@@ -276,34 +277,55 @@ fun AnimatedAudioVisualizer(
       targetValue = (2f * PI).toFloat(),
       animationSpec =
         infiniteRepeatable(
-          animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+          animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
           repeatMode = RepeatMode.Restart,
         ),
       label = "phase",
     )
 
-  GlossyCard(modifier = modifier, cornerRadius = 20.dp) {
+  GlossyCard(
+    modifier = modifier,
+    cornerRadius = 20.dp,
+    onClick = onClick,
+    testTagName = "media_spectral_waveform",
+  ) {
     Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
-      val barCount = 18
-      val gap = size.width / (barCount * 2f)
+      val barCount = 24
+      val gap = size.width / (barCount * 2.1f)
       val barWidth = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(3.dp.toPx())
       val midY = size.height / 2f
 
+      // Subtle center spectral horizon glow line
+      drawLine(
+        brush =
+          Brush.horizontalGradient(
+            listOf(
+              palette.accentPrimary.copy(alpha = 0.15f),
+              palette.themeStep2.copy(alpha = 0.40f),
+              palette.accentSecondary.copy(alpha = 0.15f),
+            ),
+          ),
+        start = Offset(0f, midY),
+        end = Offset(size.width, midY),
+        strokeWidth = 1.5.dp.toPx(),
+      )
+
       for (i in 0 until barCount) {
-        val norm =
+        val ratio = i.toFloat() / (barCount - 1).coerceAtLeast(1)
+        val envelope = 0.55f + 0.45f * sin(ratio * PI.toFloat())
+        val wave =
           if (isActive) {
-            0.28f + 0.65f * ((sin(phase + i * 0.55f) + 1f) * 0.5f)
+            0.22f + 0.72f * ((sin(phase + i * 0.48f) + 1f) * 0.5f) * envelope
           } else {
-            0.20f + 0.15f * ((sin(i * 0.8f) + 1f) * 0.5f)
+            0.16f + 0.24f * ((sin(i * 0.7f) + 1f) * 0.5f) * envelope
           }
-        val barH = size.height * norm
+        val barH = (size.height * wave).coerceAtLeast(6.dp.toPx())
         val x = i * (barWidth + gap)
         val top = midY - barH / 2f
+        val barTopColor = lerp(palette.accentPrimary, palette.themeStep2, ratio)
+        val barBottomColor = lerp(palette.themeStep2, palette.accentSecondary, ratio)
         drawRoundRect(
-          brush =
-            Brush.verticalGradient(
-              listOf(palette.accentPrimary, palette.accentSecondary),
-            ),
+          brush = Brush.verticalGradient(listOf(barTopColor, barBottomColor)),
           topLeft = Offset(x, top),
           size = Size(barWidth, barH),
           cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),

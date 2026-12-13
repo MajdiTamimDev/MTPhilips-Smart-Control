@@ -3,6 +3,7 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import com.example.model.ThemePreset
 import com.example.model.UiSkin
 import com.example.model.UserPreferences
@@ -12,6 +13,10 @@ data class GlossyPalette(
   val uiSkin: UiSkin,
   val accentPrimary: Color,
   val accentSecondary: Color,
+  val themeStep1: Color,
+  val themeStep2: Color,
+  val themeStep3: Color,
+  val themeStep4: Color,
   val spectralBrush: Brush,
   val bgTop: Color,
   val bgBottom: Color,
@@ -28,6 +33,15 @@ data class GlossyPalette(
   val warning: Color,
 )
 
+private fun shiftHue(base: Color, deltaDegrees: Float, saturationScale: Float = 0.95f): Color {
+  val hsv = FloatArray(3)
+  android.graphics.Color.colorToHSV(base.toArgb(), hsv)
+  hsv[0] = ((hsv[0] + deltaDegrees) % 360f + 360f) % 360f
+  hsv[1] = (hsv[1] * saturationScale).coerceIn(0.45f, 1f)
+  hsv[2] = hsv[2].coerceIn(0.65f, 0.96f)
+  return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
 fun buildGlossyPalette(prefs: UserPreferences, isDark: Boolean): GlossyPalette {
   val (primary, secondary) =
     if (prefs.themePreset == ThemePreset.CUSTOM) {
@@ -42,6 +56,11 @@ fun buildGlossyPalette(prefs: UserPreferences, isDark: Boolean): GlossyPalette {
     } else {
       Color(prefs.themePreset.primaryHex) to Color(prefs.themePreset.secondaryHex)
     }
+
+  val step1 = primary
+  val step2 = lerp(primary, secondary, 0.48f)
+  val step3 = secondary
+  val step4 = lerp(shiftHue(secondary, 44f), primary, 0.18f)
 
   val isClassic = prefs.uiSkin == UiSkin.CURRENT_APP
   val spectral =
@@ -58,6 +77,10 @@ fun buildGlossyPalette(prefs: UserPreferences, isDark: Boolean): GlossyPalette {
         uiSkin = prefs.uiSkin,
         accentPrimary = primary,
         accentSecondary = secondary,
+        themeStep1 = step1,
+        themeStep2 = step2,
+        themeStep3 = step3,
+        themeStep4 = step4,
         spectralBrush = spectral,
         bgTop = Color(0xFF0A0F1A),
         bgBottom = Color(0xFF070B12),
@@ -83,6 +106,10 @@ fun buildGlossyPalette(prefs: UserPreferences, isDark: Boolean): GlossyPalette {
         uiSkin = prefs.uiSkin,
         accentPrimary = primary,
         accentSecondary = secondary,
+        themeStep1 = step1,
+        themeStep2 = step2,
+        themeStep3 = step3,
+        themeStep4 = step4,
         spectralBrush = spectral,
         bgTop = bgTop,
         bgBottom = bgBottom,
@@ -106,6 +133,10 @@ fun buildGlossyPalette(prefs: UserPreferences, isDark: Boolean): GlossyPalette {
         uiSkin = prefs.uiSkin,
         accentPrimary = primary,
         accentSecondary = secondary,
+        themeStep1 = step1,
+        themeStep2 = step2,
+        themeStep3 = step3,
+        themeStep4 = step4,
         spectralBrush = spectral,
         bgTop = Color(0xFFF4F6FA),
         bgBottom = Color(0xFFE9EEF5),
@@ -131,6 +162,10 @@ fun buildGlossyPalette(prefs: UserPreferences, isDark: Boolean): GlossyPalette {
         uiSkin = prefs.uiSkin,
         accentPrimary = primary,
         accentSecondary = secondary,
+        themeStep1 = step1,
+        themeStep2 = step2,
+        themeStep3 = step3,
+        themeStep4 = step4,
         spectralBrush = spectral,
         bgTop = bgTop,
         bgBottom = bgBottom,

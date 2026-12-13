@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.History
@@ -36,10 +35,10 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LocationSearching
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SpatialAudio
@@ -67,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -137,7 +137,7 @@ fun CallsScreen(
     modifier = modifier.fillMaxSize(),
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    // 1. Top Card: Device name, connection status, live time/date & Auto Call/Media EQ indicator (no battery UI)
+    // 1. Top Card: Device name, connection status, live time/date & Auto Call/Media EQ indicator (zero battery UI)
     GlossyCard(
       modifier = Modifier.fillMaxWidth().weight(0.24f),
       onClick = onReconnect,
@@ -288,7 +288,7 @@ fun CallsScreen(
       }
     }
 
-    // 2. Call Utility Strip: Keypad, Recent calls, Contacts, Speakers
+    // 2. Call Utility Strip: Keypad, Recent calls, Contacts, Speakers — each with distinct theme-derived color
     Row(
       modifier = Modifier.fillMaxWidth().weight(0.16f),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -296,6 +296,7 @@ fun CallsScreen(
       CallUtilityButton(
         label = strings.utilKeypad,
         icon = Icons.Rounded.Dialpad,
+        accentColor = palette.themeStep1,
         active = false,
         onClick = { showDialpadDialog = true },
         testTagName = "call_util_dialpad",
@@ -304,6 +305,7 @@ fun CallsScreen(
       CallUtilityButton(
         label = strings.utilRecentCalls,
         icon = Icons.Rounded.History,
+        accentColor = palette.themeStep2,
         active = false,
         onClick = onOpenCallLog,
         testTagName = "call_util_call_log",
@@ -312,6 +314,7 @@ fun CallsScreen(
       CallUtilityButton(
         label = strings.utilContacts,
         icon = Icons.Rounded.Contacts,
+        accentColor = palette.themeStep3,
         active = false,
         onClick = onOpenContacts,
         testTagName = "call_util_contacts",
@@ -326,6 +329,7 @@ fun CallsScreen(
       CallUtilityButton(
         label = routeShort,
         icon = routeIcon,
+        accentColor = palette.themeStep4,
         active = callAudioRoute != CallAudioRoute.EARPIECE,
         onClick = onCycleAudioRoute,
         testTagName = "call_util_audio_route",
@@ -335,7 +339,7 @@ fun CallsScreen(
 
     // 3. Three Main Call Controls (Call / Mute Mic / End Call)
     Row(
-      modifier = Modifier.fillMaxWidth().weight(0.26f),
+      modifier = Modifier.fillMaxWidth().weight(0.24f),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       GlossyBigButton(
@@ -367,14 +371,14 @@ fun CallsScreen(
       )
     }
 
-    // 4. Bottom Volume + Noise Control (Moved exclusively here from Media)
+    // 4. Bottom Volume + Larger Well-Proportioned Noise Control Buttons (ANC, Ambient, Off)
     GlossyCard(
-      modifier = Modifier.fillMaxWidth().weight(0.34f),
+      modifier = Modifier.fillMaxWidth().weight(0.36f),
       accentTint = if (volumePercent > 100) palette.warning else null,
     ) {
       Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         Column {
           Row(
@@ -424,11 +428,14 @@ fun CallsScreen(
                 thumbColor = if (volumePercent > 100) palette.warning else palette.accentSecondary,
                 activeTrackColor = if (volumePercent > 100) palette.warning else palette.accentPrimary,
               ),
-            modifier = Modifier.fillMaxWidth().height(30.dp).testTag("calls_volume_slider"),
+            modifier = Modifier.fillMaxWidth().height(28.dp).testTag("calls_volume_slider"),
           )
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(
+          modifier = Modifier.fillMaxWidth().weight(1f),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -437,7 +444,7 @@ fun CallsScreen(
             Text(
               text = strings.ancLabel,
               color = palette.textSecondary,
-              fontSize = 11.5.sp,
+              fontSize = 12.sp,
               fontWeight = FontWeight.SemiBold,
             )
             if (!isConnected) {
@@ -452,11 +459,12 @@ fun CallsScreen(
             }
           }
           Row(
-            modifier = Modifier.fillMaxWidth().height(48.dp),
+            modifier = Modifier.fillMaxWidth().weight(1f),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             AncSegmentButton(
               label = strings.ancOn,
+              accentColor = palette.themeStep1,
               selected = isConnected && ancMode == AncMode.ANC,
               enabled = isConnected,
               onClick = { onAncSelect(AncMode.ANC) },
@@ -464,6 +472,7 @@ fun CallsScreen(
             )
             AncSegmentButton(
               label = strings.ancAmbient,
+              accentColor = palette.themeStep2,
               selected = isConnected && ancMode == AncMode.TRANSPARENCY,
               enabled = isConnected,
               onClick = { onAncSelect(AncMode.TRANSPARENCY) },
@@ -471,6 +480,7 @@ fun CallsScreen(
             )
             AncSegmentButton(
               label = strings.ancOff,
+              accentColor = palette.themeStep3,
               selected = isConnected && ancMode == AncMode.OFF,
               enabled = isConnected,
               onClick = { onAncSelect(AncMode.OFF) },
@@ -543,7 +553,7 @@ fun MediaScreen(
   onPrev: () -> Unit,
   onPlayPause: () -> Unit,
   onNext: () -> Unit,
-  onOpenMusicApp: () -> Unit,
+  onOpenMusicChooser: () -> Unit,
   onPickAudioFile: () -> Unit,
   onVolumeChange: (Int) -> Unit,
   onSelectPhilipsEq: (Int) -> Unit,
@@ -569,6 +579,7 @@ fun MediaScreen(
   val isConnected = connectionState == BleConnectionState.CONNECTED
   var showEqDialog by remember { mutableStateOf(false) }
   var showFindDialog by remember { mutableStateOf(false) }
+  var showMusicSourceDialog by remember { mutableStateOf(false) }
 
   val activePresetTitle =
     when {
@@ -585,61 +596,79 @@ fun MediaScreen(
     modifier = modifier.fillMaxSize(),
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    // 1. Compact Spectral Visualizer + SAF Audio File Picker + Active Profile Badge
-    Box(modifier = Modifier.fillMaxWidth().weight(0.16f)) {
-      AnimatedAudioVisualizer(
-        isActive = isConnected || isLocalPlaying,
-        modifier = Modifier.fillMaxSize(),
-      )
-      Row(
-        modifier =
-          Modifier.align(Alignment.TopStart)
-            .padding(6.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color.Black.copy(alpha = 0.50f))
-            .border(1.dp, palette.rimLight.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-            .clickable { onPickAudioFile() }
-            .padding(horizontal = 8.dp, vertical = 4.dp)
-            .testTag("media_pick_files_button"),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.FolderOpen,
-          contentDescription = strings.pickAudioBtn,
-          tint = palette.accentSecondary,
-          modifier = Modifier.size(14.dp),
-        )
-        Spacer(Modifier.width(4.dp))
-        Text(
-          text = localTrackTitle ?: strings.pickAudioBtn,
-          color = Color.White,
-          fontSize = 10.sp,
-          fontWeight = FontWeight.Bold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.width(110.dp),
-        )
-      }
+    // 1. Clean Active Profile Header ABOVE the waveform card (outside waveform)
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
       Box(
         modifier =
-          Modifier.align(Alignment.TopEnd)
-            .padding(6.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color.Black.copy(alpha = 0.50f))
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+          Modifier.clip(RoundedCornerShape(10.dp))
+            .background(
+              if (isCallAudioActive) palette.warning.copy(alpha = 0.20f)
+              else palette.accentPrimary.copy(alpha = 0.18f),
+            )
+            .border(
+              width = 1.dp,
+              color =
+                if (isCallAudioActive) palette.warning.copy(alpha = 0.50f)
+                else palette.accentSecondary.copy(alpha = 0.45f),
+              shape = RoundedCornerShape(10.dp),
+            )
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .testTag("media_profile_header_pill"),
       ) {
         Text(
           text = if (isCallAudioActive) strings.activeProfileCalls else strings.activeProfileMedia,
           color = if (isCallAudioActive) palette.warning else palette.accentSecondary,
-          fontSize = 10.sp,
+          fontSize = 11.sp,
           fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
+      }
+
+      if (!localTrackTitle.isNullOrBlank()) {
+        Row(
+          modifier =
+            Modifier.padding(start = 8.dp)
+              .weight(1f, fill = false)
+              .clip(RoundedCornerShape(10.dp))
+              .background(palette.gaugeTrack)
+              .border(1.dp, palette.rimLight, RoundedCornerShape(10.dp))
+              .padding(horizontal = 8.dp, vertical = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.MusicNote,
+            contentDescription = null,
+            tint = palette.themeStep3,
+            modifier = Modifier.size(13.dp),
+          )
+          Spacer(Modifier.width(4.dp))
+          Text(
+            text = localTrackTitle,
+            color = palette.textPrimary,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
       }
     }
 
-    // 2. Playback Row (Prev / Play-Pause / Next / Music App) + Volume Slider (0-150%)
+    // 2. Clean Interactive Dual-Tone Spectral Waveform (zero buttons or badges inside)
+    AnimatedAudioVisualizer(
+      isActive = isConnected || isLocalPlaying,
+      onClick = onPlayPause,
+      modifier = Modifier.fillMaxWidth().weight(0.15f),
+    )
+
+    // 3. Playback Row (Prev / Play-Pause / Next / Music) + Compact Volume Slider (0-150%)
     GlossyCard(
-      modifier = Modifier.fillMaxWidth().weight(0.32f),
+      modifier = Modifier.fillMaxWidth().weight(0.33f),
       accentTint = if (volumePercent > 100) palette.warning else null,
     ) {
       Column(
@@ -654,8 +683,8 @@ fun MediaScreen(
           GlossyBigButton(
             label = strings.prevTrack,
             icon = Icons.Rounded.SkipPrevious,
-            gradientTop = palette.cardTop,
-            gradientBottom = palette.cardBottom,
+            gradientTop = lerp(palette.cardTop, palette.themeStep1, 0.36f),
+            gradientBottom = lerp(palette.cardBottom, palette.themeStep1, 0.22f),
             contentColor = palette.textPrimary,
             onClick = onPrev,
             modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -673,8 +702,8 @@ fun MediaScreen(
           GlossyBigButton(
             label = strings.nextTrack,
             icon = Icons.Rounded.SkipNext,
-            gradientTop = palette.cardTop,
-            gradientBottom = palette.cardBottom,
+            gradientTop = lerp(palette.cardTop, palette.themeStep2, 0.36f),
+            gradientBottom = lerp(palette.cardBottom, palette.themeStep2, 0.22f),
             contentColor = palette.textPrimary,
             onClick = onNext,
             modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -683,10 +712,10 @@ fun MediaScreen(
           GlossyBigButton(
             label = strings.openMusicApp,
             icon = Icons.Rounded.LibraryMusic,
-            gradientTop = palette.cardTop,
-            gradientBottom = palette.cardBottom,
-            contentColor = palette.accentSecondary,
-            onClick = onOpenMusicApp,
+            gradientTop = lerp(palette.cardTop, palette.themeStep3, 0.42f),
+            gradientBottom = lerp(palette.cardBottom, palette.themeStep4, 0.26f),
+            contentColor = palette.textPrimary,
+            onClick = { showMusicSourceDialog = true },
             modifier = Modifier.weight(1f).fillMaxHeight(),
             testTagName = "open_music_app_button",
           )
@@ -740,106 +769,83 @@ fun MediaScreen(
               thumbColor = if (volumePercent > 100) palette.warning else palette.accentSecondary,
               activeTrackColor = if (volumePercent > 100) palette.warning else palette.accentPrimary,
             ),
-          modifier = Modifier.fillMaxWidth().height(28.dp).testTag("media_volume_slider"),
+          modifier = Modifier.fillMaxWidth().height(26.dp).testTag("media_volume_slider"),
         )
       }
     }
 
-    // 3. Equalizer (EQ + Reset + Active Preset) & Audio Enhancements (Hearing Boost, De-Ess, Spatial)
-    GlossyCard(modifier = Modifier.fillMaxWidth().weight(0.29f)) {
+    // 4. Equalizer (Larger EQ button, NO external Reset button) & Audio Enhancements
+    GlossyCard(modifier = Modifier.fillMaxWidth().weight(0.30f)) {
       Column(
         modifier = Modifier.fillMaxSize().padding(10.dp),
         verticalArrangement = Arrangement.SpaceBetween,
       ) {
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().weight(1f),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Column(modifier = Modifier.weight(1f)) {
+          Column(
+            modifier = Modifier.weight(1f).padding(end = 10.dp),
+            verticalArrangement = Arrangement.Center,
+          ) {
             Text(
               text = strings.equalizerTitle,
               color = palette.textPrimary,
-              fontWeight = FontWeight.Bold,
-              fontSize = 14.sp,
+              fontWeight = FontWeight.ExtraBold,
+              fontSize = 15.sp,
             )
+            Spacer(Modifier.height(2.dp))
             Text(
               text = activePresetTitle,
               color = if (isCallAudioActive) palette.warning else palette.accentSecondary,
-              fontSize = 11.5.sp,
+              fontSize = 12.sp,
               fontWeight = FontWeight.SemiBold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
           }
 
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-              modifier =
-                Modifier.height(48.dp)
-                  .minimumInteractiveComponentSize()
-                  .clip(RoundedCornerShape(14.dp))
-                  .background(palette.gaugeTrack)
-                  .border(1.dp, palette.rimLight, RoundedCornerShape(14.dp))
-                  .clickable { onResetEq() }
-                  .padding(horizontal = 10.dp)
-                  .testTag("media_eq_reset_button"),
-              contentAlignment = Alignment.Center,
-            ) {
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                  Icons.Rounded.RestartAlt,
-                  contentDescription = strings.eqResetBtn,
-                  tint = palette.textPrimary,
-                  modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                  strings.eqResetBtn,
-                  color = palette.textPrimary,
-                  fontWeight = FontWeight.Bold,
-                  fontSize = 12.sp,
-                )
-              }
-            }
-
-            Box(
-              modifier =
-                Modifier.height(48.dp)
-                  .minimumInteractiveComponentSize()
-                  .clip(RoundedCornerShape(14.dp))
-                  .background(palette.spectralBrush)
-                  .clickable { showEqDialog = true }
-                  .padding(horizontal = 14.dp)
-                  .testTag("media_open_eq_button"),
-              contentAlignment = Alignment.Center,
-            ) {
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                  Icons.Rounded.Equalizer,
-                  contentDescription = strings.eqOpenBtn,
-                  tint = Color.White,
-                  modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                  strings.eqOpenBtn,
-                  color = Color.White,
-                  fontWeight = FontWeight.ExtraBold,
-                  fontSize = 13.sp,
-                )
-              }
+          Box(
+            modifier =
+              Modifier.height(54.dp)
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(16.dp))
+                .background(palette.spectralBrush)
+                .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                .clickable { showEqDialog = true }
+                .padding(horizontal = 24.dp)
+                .testTag("media_open_eq_button"),
+            contentAlignment = Alignment.Center,
+          ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Icon(
+                Icons.Rounded.Equalizer,
+                contentDescription = strings.eqOpenBtn,
+                tint = Color.White,
+                modifier = Modifier.size(22.dp),
+              )
+              Spacer(Modifier.width(8.dp))
+              Text(
+                strings.eqOpenBtn,
+                color = Color.White,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 15.sp,
+              )
             }
           }
         }
 
+        Spacer(Modifier.height(8.dp))
+
         Row(
-          modifier = Modifier.fillMaxWidth().height(48.dp),
+          modifier = Modifier.fillMaxWidth().height(50.dp),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           MediaToggleChip(
             label = strings.hearingBoostLabel,
             icon = Icons.Rounded.Hearing,
+            accentColor = palette.themeStep1,
             active = hearingBoostEnabled,
             onClick = onToggleHearingBoost,
             testTagName = "media_hearing_boost_chip",
@@ -848,6 +854,7 @@ fun MediaScreen(
           MediaToggleChip(
             label = strings.deEssLabel,
             icon = Icons.Rounded.GraphicEq,
+            accentColor = palette.themeStep2,
             active = deEssEnabled,
             onClick = onToggleDeEss,
             testTagName = "media_de_ess_chip",
@@ -856,6 +863,7 @@ fun MediaScreen(
           MediaToggleChip(
             label = strings.spatialAudioLabel,
             icon = Icons.Rounded.SpatialAudio,
+            accentColor = palette.themeStep3,
             active = spatialAudioEnabled && !isCallAudioActive,
             onClick = onToggleSpatialAudio,
             testTagName = "media_spatial_chip",
@@ -865,8 +873,8 @@ fun MediaScreen(
       }
     }
 
-    // 4. Merged Quick Controls (L Touch, R Touch, Game Mode, Find Buds) - NO ANC on Media
-    GlossyCard(modifier = Modifier.fillMaxWidth().weight(0.23f)) {
+    // 5. Merged Quick Controls (L Touch, R Touch, Game Mode, Find Buds) - NO ANC on Media
+    GlossyCard(modifier = Modifier.fillMaxWidth().weight(0.22f)) {
       Column(
         modifier = Modifier.fillMaxSize().padding(10.dp),
         verticalArrangement = Arrangement.SpaceBetween,
@@ -901,6 +909,7 @@ fun MediaScreen(
           MediaToggleChip(
             label = strings.leftTouchShort,
             icon = Icons.Rounded.TouchApp,
+            accentColor = palette.themeStep1,
             active = leftTouchEnabled,
             onClick = { onToggleLeftTouch(!leftTouchEnabled) },
             testTagName = "media_left_touch_chip",
@@ -909,6 +918,7 @@ fun MediaScreen(
           MediaToggleChip(
             label = strings.rightTouchShort,
             icon = Icons.Rounded.TouchApp,
+            accentColor = palette.themeStep2,
             active = rightTouchEnabled,
             onClick = { onToggleRightTouch(!rightTouchEnabled) },
             testTagName = "media_right_touch_chip",
@@ -917,6 +927,7 @@ fun MediaScreen(
           MediaToggleChip(
             label = strings.gameMode,
             icon = Icons.Rounded.SportsEsports,
+            accentColor = palette.themeStep3,
             active = isConnected && gameMode,
             onClick = { onGameModeToggle(!gameMode) },
             testTagName = "media_game_mode_chip",
@@ -925,6 +936,7 @@ fun MediaScreen(
           MediaToggleChip(
             label = strings.findEarbudsLabel,
             icon = Icons.Rounded.LocationSearching,
+            accentColor = palette.themeStep4,
             active = isConnected && ringState,
             onClick = { showFindDialog = true },
             testTagName = "media_find_buds_chip",
@@ -933,6 +945,15 @@ fun MediaScreen(
         }
       }
     }
+  }
+
+  if (showMusicSourceDialog) {
+    MusicSourceDialog(
+      strings = strings,
+      onChooseMusicApp = onOpenMusicChooser,
+      onChooseFiles = onPickAudioFile,
+      onDismiss = { showMusicSourceDialog = false },
+    )
   }
 
   if (showEqDialog) {
@@ -973,6 +994,7 @@ fun MediaScreen(
 private fun CallUtilityButton(
   label: String,
   icon: ImageVector,
+  accentColor: Color,
   active: Boolean,
   onClick: () -> Unit,
   testTagName: String,
@@ -981,17 +1003,30 @@ private fun CallUtilityButton(
   val palette = LocalGlossyPalette.current
   val isClassic = palette.uiSkin == UiSkin.CURRENT_APP
   val shape = RoundedCornerShape(if (isClassic) 14.dp else 16.dp)
+  val bgBrush =
+    if (active) {
+      Brush.verticalGradient(listOf(accentColor, lerp(accentColor, palette.accentSecondary, 0.35f)))
+    } else {
+      Brush.verticalGradient(
+        listOf(
+          lerp(palette.cardTop, accentColor, if (isClassic) 0.24f else 0.34f),
+          lerp(palette.cardBottom, accentColor, if (isClassic) 0.14f else 0.20f),
+        ),
+      )
+    }
+
   Column(
     modifier =
       modifier
         .testTag(testTagName)
         .minimumInteractiveComponentSize()
         .clip(shape)
-        .background(
-          if (active) palette.spectralBrush
-          else Brush.verticalGradient(listOf(palette.cardTop, palette.cardBottom)),
+        .background(bgBrush)
+        .border(
+          width = 1.dp,
+          color = if (active) Color.White.copy(alpha = 0.65f) else accentColor.copy(alpha = 0.55f),
+          shape = shape,
         )
-        .border(1.dp, if (active) Color.White.copy(alpha = 0.5f) else palette.rimLight, shape)
         .clickable(onClick = onClick)
         .padding(horizontal = 4.dp, vertical = 4.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1000,7 +1035,7 @@ private fun CallUtilityButton(
     Icon(
       imageVector = icon,
       contentDescription = label,
-      tint = if (active) Color.White else palette.accentSecondary,
+      tint = if (active) Color.White else accentColor,
       modifier = Modifier.size(20.dp),
     )
     Spacer(Modifier.height(2.dp))
@@ -1008,7 +1043,7 @@ private fun CallUtilityButton(
       text = label,
       color = if (active) Color.White else palette.textPrimary,
       fontSize = 10.sp,
-      fontWeight = FontWeight.SemiBold,
+      fontWeight = FontWeight.Bold,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )
@@ -1019,6 +1054,7 @@ private fun CallUtilityButton(
 private fun MediaToggleChip(
   label: String,
   icon: ImageVector,
+  accentColor: Color,
   active: Boolean,
   onClick: () -> Unit,
   testTagName: String,
@@ -1026,17 +1062,30 @@ private fun MediaToggleChip(
 ) {
   val palette = LocalGlossyPalette.current
   val shape = RoundedCornerShape(12.dp)
+  val bgBrush =
+    if (active) {
+      Brush.linearGradient(listOf(accentColor, lerp(accentColor, palette.accentSecondary, 0.45f)))
+    } else {
+      Brush.verticalGradient(
+        listOf(
+          lerp(palette.cardTop, accentColor, 0.12f),
+          lerp(palette.cardBottom, accentColor, 0.06f),
+        ),
+      )
+    }
+
   Row(
     modifier =
       modifier
         .testTag(testTagName)
         .minimumInteractiveComponentSize()
         .clip(shape)
-        .background(
-          if (active) palette.spectralBrush
-          else Brush.verticalGradient(listOf(palette.cardTop, palette.cardBottom)),
+        .background(bgBrush)
+        .border(
+          width = 1.dp,
+          color = if (active) Color.White.copy(alpha = 0.55f) else accentColor.copy(alpha = 0.35f),
+          shape = shape,
         )
-        .border(1.dp, if (active) Color.White.copy(alpha = 0.5f) else palette.rimLight, shape)
         .clickable(onClick = onClick)
         .padding(horizontal = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -1045,7 +1094,7 @@ private fun MediaToggleChip(
     Icon(
       imageVector = icon,
       contentDescription = label,
-      tint = if (active) Color.White else palette.accentSecondary,
+      tint = if (active) Color.White else accentColor,
       modifier = Modifier.size(15.dp),
     )
     Spacer(Modifier.width(4.dp))
@@ -1063,33 +1112,40 @@ private fun MediaToggleChip(
 @Composable
 fun AncSegmentButton(
   label: String,
+  accentColor: Color,
   selected: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   enabled: Boolean = true,
 ) {
   val palette = LocalGlossyPalette.current
-  val shape = RoundedCornerShape(14.dp)
+  val shape = RoundedCornerShape(16.dp)
   val isSelected = selected && enabled
+  val bgBrush =
+    if (isSelected) {
+      Brush.linearGradient(listOf(accentColor, lerp(accentColor, palette.accentSecondary, 0.45f)))
+    } else {
+      Brush.verticalGradient(
+        listOf(
+          lerp(palette.cardTop, accentColor, 0.16f),
+          lerp(palette.cardBottom, accentColor, 0.08f),
+        ),
+      )
+    }
+
   Box(
     modifier =
       modifier
         .minimumInteractiveComponentSize()
         .clip(shape)
-        .background(
-          if (isSelected) {
-            palette.spectralBrush
-          } else {
-            Brush.verticalGradient(listOf(palette.cardTop, palette.cardBottom))
-          },
-        )
+        .background(bgBrush)
         .border(
-          width = 1.dp,
-          color = if (isSelected) Color.White.copy(alpha = 0.5f) else palette.rimLight,
+          width = if (isSelected) 1.4.dp else 1.dp,
+          color = if (isSelected) Color.White.copy(alpha = 0.6f) else accentColor.copy(alpha = 0.38f),
           shape = shape,
         )
         .clickable(onClick = onClick)
-        .padding(horizontal = 6.dp),
+        .padding(horizontal = 8.dp),
     contentAlignment = Alignment.Center,
   ) {
     Text(
@@ -1100,8 +1156,8 @@ fun AncSegmentButton(
           enabled -> palette.textPrimary
           else -> palette.textSecondary
         },
-      fontWeight = FontWeight.Bold,
-      fontSize = 12.5.sp,
+      fontWeight = FontWeight.ExtraBold,
+      fontSize = 14.sp,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )

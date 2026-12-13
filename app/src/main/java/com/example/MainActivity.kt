@@ -186,6 +186,18 @@ private fun MainAppRoot(
       }
   }
 
+  LaunchedEffect(currentTab) {
+    if (currentTab == AppTab.MEDIA) {
+      val missing =
+        viewModel.requiredPermissions().filter { perm ->
+          !permissionStatuses.any { it.permission == perm && it.granted }
+        }
+      if (missing.isNotEmpty()) {
+        onRequestPermissions()
+      }
+    }
+  }
+
   LaunchedEffect(toastMessage) {
     val msg = toastMessage
     if (!msg.isNullOrBlank()) {
@@ -390,7 +402,7 @@ private fun MainAppRoot(
                   onPrev = viewModel::sendPrevTrack,
                   onPlayPause = viewModel::sendPlayPause,
                   onNext = viewModel::sendNextTrack,
-                  onOpenMusicApp = viewModel::openMusicApp,
+                  onOpenMusicChooser = viewModel::openMusicApp,
                   onPickAudioFile = { audioPickerLauncher.launch(arrayOf("audio/*")) },
                   onVolumeChange = viewModel::setVolumePercent,
                   onSelectPhilipsEq = viewModel::selectPhilipsEqPreset,

@@ -446,45 +446,78 @@ fun SettingsScreen(
       properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
       GlossyCard(
-        modifier = Modifier.fillMaxWidth(0.88f).windowInsetsPadding(WindowInsets.safeDrawing),
-        cornerRadius = 26.dp,
+        modifier =
+          Modifier.fillMaxWidth(0.92f)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .border(1.5.dp, palette.spectralBrush, RoundedCornerShape(28.dp)),
+        cornerRadius = 28.dp,
         testTagName = "about_dialog_card",
       ) {
         Column(
-          modifier = Modifier.fillMaxWidth().padding(20.dp),
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           Box(
             modifier =
-              Modifier.size(72.dp)
-                .clip(RoundedCornerShape(20.dp))
+              Modifier.size(84.dp)
+                .clip(RoundedCornerShape(24.dp))
                 .background(palette.spectralBrush)
-                .border(1.5.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(20.dp)),
+                .border(1.5.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(24.dp)),
             contentAlignment = Alignment.Center,
           ) {
             Image(
               painter = painterResource(id = R.drawable.ic_launcher_fg_vector),
               contentDescription = strings.appTitle,
-              modifier = Modifier.size(64.dp),
+              modifier = Modifier.size(72.dp),
             )
           }
 
-          Text(
-            text = strings.aboutBtn,
-            color = palette.accentSecondary,
-            fontWeight = FontWeight.Bold,
-            fontSize = 13.sp,
-          )
+          Spacer(Modifier.height(4.dp))
 
-          Text(
-            text = strings.aboutExactText,
-            color = palette.textPrimary,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp,
-            textAlign = TextAlign.Center,
-            lineHeight = 20.sp,
-          )
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              text = "Philips Smart Control",
+              color = palette.textPrimary,
+              fontWeight = FontWeight.ExtraBold,
+              fontSize = 19.sp,
+              textAlign = TextAlign.Center,
+            )
+            Text(
+              text = "V1.0 Build 0.1",
+              color = palette.accentSecondary,
+              fontWeight = FontWeight.Bold,
+              fontSize = 14.sp,
+              textAlign = TextAlign.Center,
+            )
+            Text(
+              text = "Development : Majdi Tamim",
+              color = palette.textPrimary,
+              fontWeight = FontWeight.Medium,
+              fontSize = 14.sp,
+              textAlign = TextAlign.Center,
+            )
+            Text(
+              text = "MTProducts",
+              color = palette.accentPrimary,
+              fontWeight = FontWeight.ExtraBold,
+              fontSize = 15.sp,
+              textAlign = TextAlign.Center,
+            )
+            Text(
+              text = "©️2027",
+              color = palette.textSecondary,
+              fontWeight = FontWeight.SemiBold,
+              fontSize = 13.sp,
+              textAlign = TextAlign.Center,
+            )
+          }
+
+          Spacer(Modifier.height(6.dp))
 
           Button(
             onClick = { showAboutDialog = false },
@@ -1051,16 +1084,23 @@ private fun CompactTouchChip(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalGlossyPalette.current
-  val shape = RoundedCornerShape(10.dp)
+  val shape = RoundedCornerShape(12.dp)
+  val bgBrush =
+    if (active) {
+      palette.spectralBrush
+    } else {
+      Brush.verticalGradient(listOf(palette.cardBottom, palette.bgBottom))
+    }
+
   Box(
     modifier =
       modifier
-        .height(34.dp)
+        .height(40.dp)
         .clip(shape)
-        .background(if (active) palette.accentPrimary.copy(alpha = 0.25f) else palette.gaugeTrack)
+        .background(bgBrush)
         .border(
-          width = 1.dp,
-          color = if (active) palette.accentSecondary else palette.rimLight,
+          width = if (active) 1.2.dp else 1.dp,
+          color = if (active) Color.White.copy(alpha = 0.65f) else palette.rimLight,
           shape = shape,
         )
         .clickable(onClick = onClick)
@@ -1070,8 +1110,8 @@ private fun CompactTouchChip(
   ) {
     Text(
       text = label,
-      color = if (active) palette.accentSecondary else palette.textSecondary,
-      fontSize = 11.sp,
+      color = if (active) Color.White else palette.textSecondary,
+      fontSize = 11.5.sp,
       fontWeight = FontWeight.Bold,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,

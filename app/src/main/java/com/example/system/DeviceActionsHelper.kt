@@ -242,19 +242,51 @@ class DeviceActionsHelper(private val context: Context) {
     }
   }
 
-  fun openMusicApp(): Boolean {
-    val selector =
-      Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+  fun openMusicAppChooser(chooserTitle: String): Boolean {
+    val pm = context.packageManager
+    val musicCategoryIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC)
+    val musicPlayerIntent = Intent(MediaStore.INTENT_ACTION_MUSIC_PLAYER)
+    val audioViewIntent = Intent(Intent.ACTION_VIEW).setType("audio/*")
+
+    val candidateIntents = mutableListOf<Intent>()
+    val seenPackages = mutableSetOf<String>()
+
+    fun collectActivities(baseIntent: Intent) {
+      val resolved = runCatching { pm.queryIntentActivities(baseIntent, 0) }.getOrDefault(emptyList())
+      for (info in resolved) {
+        val pkg = info.activityInfo?.packageName ?: continue
+        val cls = info.activityInfo?.name ?: continue
+        if (pkg == context.packageName) continue
+        if (seenPackages.add(pkg)) {
+          val target =
+            Intent(baseIntent).apply {
+              component = ComponentName(pkg, cls)
+              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+          candidateIntents.add(target)
+        }
       }
-    if (runCatching { context.startActivity(selector); true }.getOrDefault(false)) {
-      return true
     }
-    val legacy =
-      Intent(MediaStore.INTENT_ACTION_MUSIC_PLAYER).apply {
+
+    collectActivities(musicCategoryIntent)
+    collectActivities(musicPlayerIntent)
+    collectActivities(audioViewIntent)
+
+    val primaryTarget =
+      candidateIntents.firstOrNull()
+        ?: Intent(Intent.ACTION_MAIN).apply {
+          addCategory(Intent.CATEGORY_APP_MUSIC)
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+    val chooser =
+      Intent.createChooser(primaryTarget, chooserTitle).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (candidateIntents.size > 1) {
+          putExtra(Intent.EXTRA_INITIAL_INTENTS, candidateIntents.drop(1).toTypedArray())
+        }
       }
-    return runCatching { context.startActivity(legacy); true }.getOrDefault(false)
+    return runCatching { context.startActivity(chooser); true }.getOrDefault(false)
   }
 
   fun openMapsAt(lat: Double, lon: Double): Boolean {

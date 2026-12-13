@@ -218,7 +218,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun sendNextTrack() = actions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
 
   fun openMusicApp() {
-    if (!actions.openMusicApp()) showToast(currentStrings().msgAppNotFound)
+    if (!actions.openMusicAppChooser(currentStrings().musicChooserTitle)) {
+      showToast(currentStrings().msgAppNotFound)
+    }
   }
 
   fun setVolumePercent(percent: Int) {

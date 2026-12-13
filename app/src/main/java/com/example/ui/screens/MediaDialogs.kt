@@ -24,7 +24,9 @@ import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LocationSearching
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
@@ -621,6 +623,76 @@ fun FindEarbudsDialog(
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
           TextButton(onClick = onDismiss) { Text(strings.close) }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun MusicSourceDialog(
+  strings: AppStrings,
+  onChooseMusicApp: () -> Unit,
+  onChooseFiles: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val palette = LocalGlossyPalette.current
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    GlossyCard(
+      modifier = Modifier.fillMaxWidth(0.90f).windowInsetsPadding(WindowInsets.safeDrawing),
+      cornerRadius = 26.dp,
+      testTagName = "music_source_dialog",
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text(
+          text = strings.musicChooserTitle,
+          color = palette.textPrimary,
+          fontWeight = FontWeight.ExtraBold,
+          fontSize = 18.sp,
+        )
+        Text(
+          text = strings.filesBrowseHint,
+          color = palette.textSecondary,
+          fontSize = 12.sp,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Button(
+            onClick = {
+              onDismiss()
+              onChooseMusicApp()
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = palette.themeStep1),
+            modifier = Modifier.weight(1f).height(56.dp).testTag("music_chooser_apps_button"),
+          ) {
+            Icon(Icons.Rounded.LibraryMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(strings.chooseAppBtn, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+          Button(
+            onClick = {
+              onDismiss()
+              onChooseFiles()
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = palette.themeStep3),
+            modifier = Modifier.weight(1f).height(56.dp).testTag("music_chooser_files_button"),
+          ) {
+            Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(strings.pickAudioBtn, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+          TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text(strings.close) }
         }
       }
     }
