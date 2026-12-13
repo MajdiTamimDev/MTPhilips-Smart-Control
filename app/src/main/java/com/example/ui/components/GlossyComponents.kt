@@ -153,6 +153,8 @@ fun GlossyBigButton(
   modifier: Modifier = Modifier,
   testTagName: String,
   contentColor: Color = Color.White,
+  iconTint: Color = contentColor,
+  active: Boolean = false,
   horizontalLayout: Boolean = false,
 ) {
   val palette = LocalGlossyPalette.current
@@ -162,9 +164,23 @@ fun GlossyBigButton(
 
   val fillBrush =
     if (isClassic) {
-      Brush.verticalGradient(listOf(gradientTop, lerp(gradientTop, gradientBottom, 0.45f)))
+      Brush.verticalGradient(listOf(gradientTop, lerp(gradientTop, gradientBottom, if (active) 0.72f else 0.45f)))
     } else {
       Brush.verticalGradient(listOf(gradientTop, gradientBottom))
+    }
+
+  val borderBrush =
+    when {
+      active ->
+        Brush.verticalGradient(
+          listOf(Color.White.copy(alpha = 0.85f), Color.White.copy(alpha = 0.35f)),
+        )
+      isClassic ->
+        Brush.verticalGradient(listOf(palette.rimLight, palette.rimLight.copy(alpha = 0.6f)))
+      else ->
+        Brush.verticalGradient(
+          listOf(Color.White.copy(alpha = 0.58f), Color.White.copy(alpha = 0.14f)),
+        )
     }
 
   Box(
@@ -173,34 +189,31 @@ fun GlossyBigButton(
         .testTag(testTagName)
         .minimumInteractiveComponentSize()
         .shadow(
-          elevation = if (isClassic) 4.dp else 12.dp,
+          elevation = if (active) 14.dp else if (isClassic) 4.dp else 10.dp,
           shape = shape,
-          ambientColor = gradientTop.copy(alpha = if (isClassic) 0.28f else 0.55f),
-          spotColor = gradientTop.copy(alpha = if (isClassic) 0.28f else 0.55f),
+          ambientColor = gradientTop.copy(alpha = if (active) 0.68f else if (isClassic) 0.28f else 0.48f),
+          spotColor = gradientTop.copy(alpha = if (active) 0.68f else if (isClassic) 0.28f else 0.48f),
         )
         .clip(shape)
         .background(fillBrush)
         .border(
-          width = if (isClassic) 1.dp else 1.2.dp,
-          brush =
-            if (isClassic) {
-              Brush.verticalGradient(listOf(palette.rimLight, palette.rimLight.copy(alpha = 0.6f)))
-            } else {
-              Brush.verticalGradient(
-                listOf(Color.White.copy(alpha = 0.58f), Color.White.copy(alpha = 0.14f)),
-              )
-            },
+          width = if (active) 1.6.dp else if (isClassic) 1.dp else 1.2.dp,
+          brush = borderBrush,
           shape = shape,
         )
         .then(
-          if (!isClassic) {
+          if (!isClassic || active) {
             Modifier.drawBehind {
               drawRect(
                 brush =
                   Brush.verticalGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
+                    colors =
+                      listOf(
+                        Color.White.copy(alpha = if (active) 0.36f else 0.25f),
+                        Color.Transparent,
+                      ),
                     startY = 0f,
-                    endY = size.height * 0.45f,
+                    endY = size.height * 0.48f,
                   ),
               )
             }
@@ -214,7 +227,7 @@ fun GlossyBigButton(
           role = Role.Button,
           onClick = onClick,
         )
-        .padding(horizontal = 10.dp, vertical = 8.dp),
+        .padding(horizontal = 8.dp, vertical = 8.dp),
     contentAlignment = Alignment.Center,
   ) {
     if (horizontalLayout) {
@@ -225,7 +238,7 @@ fun GlossyBigButton(
         Icon(
           imageVector = icon,
           contentDescription = label,
-          tint = contentColor,
+          tint = iconTint,
           modifier = Modifier.size(24.dp),
         )
         Spacer(Modifier.width(8.dp))
@@ -246,15 +259,15 @@ fun GlossyBigButton(
         Icon(
           imageVector = icon,
           contentDescription = label,
-          tint = contentColor,
-          modifier = Modifier.size(30.dp),
+          tint = iconTint,
+          modifier = Modifier.size(28.dp),
         )
-        Spacer(Modifier.height(5.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
           text = label,
           color = contentColor,
-          fontWeight = FontWeight.Bold,
-          fontSize = 14.sp,
+          fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Bold,
+          fontSize = 13.sp,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )

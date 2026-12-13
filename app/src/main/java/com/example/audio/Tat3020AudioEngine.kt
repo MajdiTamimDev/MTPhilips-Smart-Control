@@ -31,37 +31,95 @@ data class PhilipsEqPreset(
   val id: String,
   val nameEn: String,
   val nameAr: String,
-  // 5-band gains in millibels (-1200 .. +1200 mB = -12 dB .. +12 dB)
+  // 10-band gains in millibels (-1200 .. +1200 mB = -12 dB .. +12 dB)
   val bandsMb: List<Int>,
 )
 
 object EqPresetsCatalog {
+  const val BAND_COUNT = 10
   const val DANCE_PRESET_INDEX = 5
+  const val PRO_DSP_OFFSET = 12
+  const val PRO_BASS_PUNCH_INDEX = 13
 
-  // 6 Standard Philips Audio Presets
+  val BAND_FREQS_HZ: IntArray = intArrayOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
+  val BAND_SHORT_LABELS: List<String> =
+    listOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k")
+
+  private val LEGACY_FIVE_BAND_HZ = intArrayOf(60, 230, 910, 3600, 14000)
+
+  // 6 Standard Philips Audio Presets (10-band curves)
   val philipsPresets: List<PhilipsEqPreset> =
     listOf(
-      PhilipsEqPreset("normal", "Normal", "عادي", listOf(0, 0, 0, 0, 0)),
-      PhilipsEqPreset("rock", "Rock", "روك", listOf(500, 300, -100, 350, 550)),
-      PhilipsEqPreset("pop", "Pop", "بوب", listOf(-150, 250, 450, 200, -100)),
-      PhilipsEqPreset("jazz", "Jazz", "جاز", listOf(350, 200, -150, 250, 400)),
-      PhilipsEqPreset("classic", "Classic", "كلاسيك", listOf(400, 250, -100, 200, 350)),
-      PhilipsEqPreset("dance", "Dance", "دانس", listOf(750, 500, 100, 250, 500)),
+      PhilipsEqPreset("normal", "Normal", "عادي", listOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
+      PhilipsEqPreset("rock", "Rock", "روك", listOf(500, 450, 300, 100, -100, 0, 200, 350, 500, 550)),
+      PhilipsEqPreset("pop", "Pop", "بوب", listOf(-150, -50, 150, 250, 400, 450, 300, 150, -50, -100)),
+      PhilipsEqPreset("jazz", "Jazz", "جاز", listOf(350, 300, 200, 50, -150, -50, 150, 250, 350, 400)),
+      PhilipsEqPreset("classic", "Classic", "كلاسيك", listOf(400, 350, 250, 100, -100, -50, 100, 200, 300, 350)),
+      PhilipsEqPreset("dance", "Dance", "دانس", listOf(750, 650, 500, 300, 100, 100, 200, 300, 450, 500)),
     )
+
+  // 6 Professional Studio DSP Presets (Android Multi-Band DSP curves — no external licensed binaries)
+  val proDspPresets: List<PhilipsEqPreset> =
+    listOf(
+      PhilipsEqPreset("vocal_clarity", "Vocal Clarity", "وضوح الصوت", listOf(-250, -150, -50, 150, 350, 500, 550, 450, 200, 50)),
+      PhilipsEqPreset("bass_punch", "Bass Punch", "قوة البيس", listOf(700, 600, 450, 250, 50, 0, 50, 150, 200, 150)),
+      PhilipsEqPreset("live_stage", "Live Stage", "مسرح حي", listOf(300, 250, 150, 50, 150, 250, 400, 450, 500, 450)),
+      PhilipsEqPreset("cinema_wide", "Cinema Wide", "سينما عريض", listOf(550, 450, 300, 150, 200, 300, 400, 350, 450, 500)),
+      PhilipsEqPreset("acoustic", "Acoustic", "أكوستيك", listOf(200, 150, 100, 150, 250, 200, 300, 350, 300, 200)),
+      PhilipsEqPreset("podcast", "Podcast", "بودكاست", listOf(-400, -250, -100, 150, 400, 550, 500, 300, 0, -150)),
+    )
+
+  fun isHeavyBassPreset(presetIndex: Int): Boolean =
+    presetIndex == DANCE_PRESET_INDEX || presetIndex == PRO_BASS_PUNCH_INDEX
+
+  /**
+   * Migrates saved 5-band preferences seamlessly to 10-band curves, or validates 10-band curves.
+   */
+  fun normalizeTenBands(raw: List<Int>): List<Int> {
+    if (raw.size == BAND_COUNT) {
+      return raw.map { it.coerceIn(-1200, 1200) }
+    }
+    if (raw.size == 5) {
+      val clamped = raw.map { it.coerceIn(-1200, 1200) }
+      return BAND_FREQS_HZ.map { targetHz ->
+        interpolateBandGain(targetHz, LEGACY_FIVE_BAND_HZ, clamped).coerceIn(-1200, 1200)
+      }
+    }
+    return List(BAND_COUNT) { 0 }
+  }
+
+  internal fun interpolateBandGain(centerHz: Int, refFreqs: IntArray, gains: List<Int>): Int {
+    if (gains.isEmpty() || refFreqs.isEmpty()) return 0
+    if (centerHz <= refFreqs.first()) return gains.first()
+    if (centerHz >= refFreqs.last()) return gains.last()
+    for (i in 0 until refFreqs.size - 1) {
+      val f0 = refFreqs[i]
+      val f1 = refFreqs[i + 1]
+      if (centerHz in f0..f1) {
+        val t = (centerHz - f0).toFloat() / (f1 - f0).toFloat().coerceAtLeast(1f)
+        return (gains[i] + t * (gains[i + 1] - gains[i])).roundToInt()
+      }
+    }
+    return 0
+  }
 }
 
 /**
- * Pure JVM equalizer, dynamics headroom, and call/media profile calculator so unit tests can
- * verify frequency shaping, clipping protection, and call/media restoration directly.
+ * Pure JVM 10-band equalizer, dynamics headroom, and call/media profile calculator so unit tests
+ * can verify frequency shaping, clipping protection, and call/media restoration directly.
  */
 object AudioEqFormula {
-  val CALLS_VOICE_CURVE_MB: List<Int> = listOf(-500, -100, 650, 600, 150)
+  // 10-band call clarity curve: attenuates 31-250Hz rumble, boosts speech intelligibility 500Hz-4kHz
+  val CALLS_VOICE_CURVE_MB: List<Int> =
+    listOf(-600, -500, -300, -100, 250, 600, 700, 550, 150, -100)
 
-  // Focused vocal clarity curve: gently tames 60Hz rumble and boosts speech intelligibility (910Hz - 3.6kHz)
-  private val HEARING_BOOST_DELTA_MB: List<Int> = listOf(-50, 150, 450, 500, 200)
+  // Focused speech/hearing clarity curve (trims sub-bass rumble, lifts 1kHz-4kHz articulation)
+  private val HEARING_BOOST_DELTA_MB: List<Int> =
+    listOf(-100, -50, 0, 150, 300, 450, 550, 500, 250, 100)
 
-  // Realistic sibilance reduction targeting 3.6kHz - 14kHz without dulling lower mids
-  private val DE_ESS_DELTA_MB: List<Int> = listOf(0, 0, -50, -400, -500)
+  // Realistic sibilance taming targeting 4kHz-16kHz without dulling mid vocals
+  private val DE_ESS_DELTA_MB: List<Int> =
+    listOf(0, 0, 0, 0, 0, -50, -100, -350, -500, -400)
 
   data class ComputedAudioProfile(
     val effectiveBandsMb: List<Int>,
@@ -70,7 +128,7 @@ object AudioEqFormula {
     val profileMode: AudioProfileMode,
     val blockedDanceDuringCall: Boolean,
     val preEqBandsDb: List<Float> = effectiveBandsMb.map { it / 100f },
-    val postEqBandsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
+    val postEqBandsDb: List<Float> = List(EqPresetsCatalog.BAND_COUNT) { 0f },
     val recommendedInputGainDb: Float = 0f,
     val limiterThresholdDb: Float = -1.0f,
     val deEssRatio: Float = 1.5f,
@@ -86,43 +144,42 @@ object AudioEqFormula {
     deEssEnabled: Boolean,
     spatialAudioEnabled: Boolean,
   ): ComputedAudioProfile {
-    val safeMedia =
-      if (mediaBandsMb.size == 5) mediaBandsMb.map { it.coerceIn(-1200, 1200) }
-      else listOf(0, 0, 0, 0, 0)
+    val safeMedia = EqPresetsCatalog.normalizeTenBands(mediaBandsMb)
+    val bandCount = EqPresetsCatalog.BAND_COUNT
 
     if (isCallActive) {
-      // Strictly suppress Dance/heavy bass/spatial muddiness during active calls;
-      // prioritize balanced speech clarity and line stability.
       val voiceEffective = CALLS_VOICE_CURVE_MB.toMutableList()
-      val postDeltasMb = MutableList(5) { 0 }
+      val postDeltasMb = MutableList(bandCount) { 0 }
 
       if (hearingBoostEnabled) {
-        postDeltasMb[1] += 150
-        postDeltasMb[2] += 300
-        postDeltasMb[3] += 250
+        // Focus speech clarity boost on 500Hz - 4kHz without adding low-end boom
+        postDeltasMb[4] += 150
+        postDeltasMb[5] += 250
+        postDeltasMb[6] += 300
+        postDeltasMb[7] += 250
       }
       if (deEssEnabled) {
-        for (i in 0 until 5) postDeltasMb[i] += DE_ESS_DELTA_MB[i]
+        for (i in 0 until bandCount) postDeltasMb[i] += DE_ESS_DELTA_MB[i]
       }
-      for (i in 0 until 5) {
+      for (i in 0 until bandCount) {
         voiceEffective[i] = (voiceEffective[i] + postDeltasMb[i]).coerceIn(-1200, 1200)
       }
 
       val preDb = CALLS_VOICE_CURVE_MB.map { it / 100f }
       val postDb =
-        (0 until 5).map { i ->
+        (0 until bandCount).map { i ->
           val totalClamped = (preDb[i] + postDeltasMb[i] / 100f).coerceIn(-12f, 12f)
           totalClamped - preDb[i]
         }
 
-      val danceOrBassRequested =
-        selectedPresetIndex == EqPresetsCatalog.DANCE_PRESET_INDEX || requestedBassBoost > 0
+      val heavyRequested =
+        EqPresetsCatalog.isHeavyBassPreset(selectedPresetIndex) || requestedBassBoost > 0
       return ComputedAudioProfile(
         effectiveBandsMb = voiceEffective,
         effectiveBassBoost = 0,
         effectiveSpatialEnabled = false,
         profileMode = AudioProfileMode.CALLS,
-        blockedDanceDuringCall = danceOrBassRequested,
+        blockedDanceDuringCall = heavyRequested,
         preEqBandsDb = preDb,
         postEqBandsDb = postDb,
         recommendedInputGainDb = 0.6f,
@@ -134,51 +191,51 @@ object AudioEqFormula {
 
     val safeBass = requestedBassBoost.coerceIn(0, 1000)
     val mediaAdjusted = safeMedia.toMutableList()
-    val postDeltasMb = MutableList(5) { 0 }
+    val postDeltasMb = MutableList(bandCount) { 0 }
 
     if (hearingBoostEnabled) {
-      for (i in 0 until 5) {
+      for (i in 0 until bandCount) {
         mediaAdjusted[i] += HEARING_BOOST_DELTA_MB[i]
         postDeltasMb[i] += HEARING_BOOST_DELTA_MB[i]
       }
     }
     if (deEssEnabled) {
-      for (i in 0 until 5) {
+      for (i in 0 until bandCount) {
         mediaAdjusted[i] += DE_ESS_DELTA_MB[i]
         postDeltasMb[i] += DE_ESS_DELTA_MB[i]
       }
     }
 
-    // Add gentle sub-bass shelf for DynamicsProcessing stage without inflating 5-band EQ UI curves
+    // Smooth sub-bass & mid-bass shelf for DynamicsProcessing stage (31Hz, 62Hz, 125Hz)
     val bassFactor = safeBass / 1000f
-    val postSubBassShelfDb = 4.2f * bassFactor
-    val postWarmBassShelfDb = 1.9f * bassFactor
-    // Subtle airy sparkle when Spatial Soundstage is active without harsh sibilance
-    val spatialAirLiftDb = if (spatialAudioEnabled && !deEssEnabled) 0.8f else 0f
-
-    val preDb = safeMedia.map { it / 100f }
-    val rawPostDb =
-      listOf(
-        (postDeltasMb[0] / 100f) + postSubBassShelfDb,
-        (postDeltasMb[1] / 100f) + postWarmBassShelfDb,
-        postDeltasMb[2] / 100f,
-        postDeltasMb[3] / 100f,
-        (postDeltasMb[4] / 100f) + spatialAirLiftDb,
+    val postBassShelvesDb =
+      floatArrayOf(
+        4.2f * bassFactor, // 31Hz
+        3.2f * bassFactor, // 62Hz
+        1.6f * bassFactor, // 125Hz
+        0f,
+        0f,
+        0f,
+        0f,
+        0f,
+        if (spatialAudioEnabled && !deEssEnabled) 0.5f else 0f, // 8kHz airy presence
+        if (spatialAudioEnabled && !deEssEnabled) 0.8f else 0f, // 16kHz soundstage sparkle
       )
 
+    val preDb = safeMedia.map { it / 100f }
     val boundedPostDb =
-      (0 until 5).map { i ->
-        val total = (preDb[i] + rawPostDb[i]).coerceIn(-12f, 12f)
+      (0 until bandCount).map { i ->
+        val rawPost = (postDeltasMb[i] / 100f) + postBassShelvesDb[i]
+        val total = (preDb[i] + rawPost).coerceIn(-12f, 12f)
         total - preDb[i]
       }
 
     // Smooth Equal-Loudness + Headroom Compensation:
-    // Avoids sudden volume drops on negative curves (e.g. De-Ess) while softly trimming excess peaks
-    // (> +5 dB) so multi-band compression + limiter prevent digital clipping and AudioFlinger ducking.
-    val combinedDb = (0 until 5).map { i -> preDb[i] + boundedPostDb[i] }
+    // Prevents sudden loudness drops on negative curves while softly trimming extreme positive peaks.
+    val combinedDb = (0 until bandCount).map { i -> preDb[i] + boundedPostDb[i] }
     val peakDb = combinedDb.maxOrNull() ?: 0f
     val avgDb = combinedDb.average().toFloat()
-    val softHeadroomDb = if (peakDb > 5.0f) -((peakDb - 5.0f) * 0.38f).coerceIn(0f, 3.0f) else 0f
+    val softHeadroomDb = if (peakDb > 5.0f) -((peakDb - 5.0f) * 0.36f).coerceIn(0f, 3.0f) else 0f
     val negativeMakeupDb = if (avgDb < -0.5f) ((-avgDb - 0.5f) * 0.55f).coerceIn(0f, 2.2f) else 0f
     val recommendedInputGainDb = (softHeadroomDb + negativeMakeupDb).coerceIn(-3.0f, 2.2f)
 
@@ -202,7 +259,7 @@ class Tat3020AudioEngine(private val context: Context) {
   private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
   private val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
 
-  // API 28+ multi-stage DSP (PreEQ + 3-band MBC + PostEQ + Soft Limiter)
+  // API 28+ multi-stage DSP (10-band PreEQ + 3-band MBC + 10-band PostEQ + Soft Limiter)
   private var dynamicsProcessing: DynamicsProcessing? = null
 
   // Legacy fallback effects (API < 28 or OEMs restricting DynamicsProcessing)
@@ -232,8 +289,11 @@ class Tat3020AudioEngine(private val context: Context) {
   private val _isLocalPlaying = MutableStateFlow(false)
   val isLocalPlaying: StateFlow<Boolean> = _isLocalPlaying.asStateFlow()
 
+  private val _isMediaPlaying = MutableStateFlow(detectPlaybackActive())
+  val isMediaPlaying: StateFlow<Boolean> = _isMediaPlaying.asStateFlow()
+
   // Saved Media state so active calls never corrupt user preferences
-  private var lastMediaBandsMb: List<Int> = listOf(0, 0, 0, 0, 0)
+  private var lastMediaBandsMb: List<Int> = List(EqPresetsCatalog.BAND_COUNT) { 0 }
   private var lastPresetIndex: Int = 0
   private var lastRequestedBassBoost: Int = 0
   private var lastHearingBoost: Boolean = false
@@ -277,11 +337,11 @@ class Tat3020AudioEngine(private val context: Context) {
     var eqAvailable = false
     var bassAvailable = false
     var loudAvailable = false
-    var bandCount = 5
-    var centerFreqs = listOf(60, 230, 910, 3600, 14000)
+    var bandCount = EqPresetsCatalog.BAND_COUNT
+    var centerFreqs = EqPresetsCatalog.BAND_FREQS_HZ.toList()
     val devicePresets = mutableListOf<String>()
 
-    // 1. Prefer DynamicsProcessing on Android 9+ (API 28+) for distortion-free multi-stage audio
+    // 1. Prefer DynamicsProcessing on Android 9+ (API 28+) for 10-band distortion-free DSP
     var dpAttached = false
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
       runCatching {
@@ -370,7 +430,6 @@ class Tat3020AudioEngine(private val context: Context) {
     return try {
       DynamicsProcessing(0, sessionId, buildDynamicsConfig(channelCount = 2))
     } catch (_: Throwable) {
-      // Probe device's native channel count (e.g. mono voice/SCO mixes or multi-channel HAL)
       val probe = DynamicsProcessing(sessionId)
       val nativeChannels = runCatching { probe.channelCount }.getOrDefault(2).coerceIn(1, 8)
       runCatching { probe.release() }
@@ -380,8 +439,9 @@ class Tat3020AudioEngine(private val context: Context) {
 
   @RequiresApi(Build.VERSION_CODES.P)
   private fun buildDynamicsConfig(channelCount: Int): DynamicsProcessing.Config {
+    val bandCount = EqPresetsCatalog.BAND_COUNT
     val preEq =
-      DynamicsProcessing.Eq(true, true, 5).apply {
+      DynamicsProcessing.Eq(true, true, bandCount).apply {
         for (i in EQ_CUTOFFS_HZ.indices) {
           setBand(i, DynamicsProcessing.EqBand(true, EQ_CUTOFFS_HZ[i], 0f))
         }
@@ -408,7 +468,7 @@ class Tat3020AudioEngine(private val context: Context) {
         }
       }
     val postEq =
-      DynamicsProcessing.Eq(true, true, 5).apply {
+      DynamicsProcessing.Eq(true, true, bandCount).apply {
         for (i in EQ_CUTOFFS_HZ.indices) {
           setBand(i, DynamicsProcessing.EqBand(true, EQ_CUTOFFS_HZ[i], 0f))
         }
@@ -429,11 +489,11 @@ class Tat3020AudioEngine(private val context: Context) {
         DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
         channelCount,
         true,
-        5,
+        bandCount,
         true,
         3,
         true,
-        5,
+        bandCount,
         true,
       )
       .setPreferredFrameDuration(10.0f)
@@ -459,12 +519,16 @@ class Tat3020AudioEngine(private val context: Context) {
             )
             setDataSource(context, uri)
             prepare()
-            setOnCompletionListener { _isLocalPlaying.value = false }
+            setOnCompletionListener {
+              _isLocalPlaying.value = false
+              refreshPlaybackState()
+            }
             start()
           }
         mediaPlayer = mp
         _localTrackTitle.value = resolvedName
         _isLocalPlaying.value = true
+        _isMediaPlaying.value = true
         // When OEM firmware blocks Session 0, attach DSP effects directly to each MediaPlayer session
         if (!sessionZeroSupported || (!_diagnostics.value.equalizerAvailable && activeEffectSessionId != mp.audioSessionId)) {
           reinitializeEffects(mp.audioSessionId)
@@ -476,6 +540,7 @@ class Tat3020AudioEngine(private val context: Context) {
       .getOrElse {
         _localTrackTitle.value = null
         _isLocalPlaying.value = false
+        refreshPlaybackState()
         false
       }
   }
@@ -486,9 +551,11 @@ class Tat3020AudioEngine(private val context: Context) {
         if (mp.isPlaying) {
           mp.pause()
           _isLocalPlaying.value = false
+          _isMediaPlaying.value = false
         } else {
           mp.start()
           _isLocalPlaying.value = true
+          _isMediaPlaying.value = true
         }
         true
       }
@@ -500,6 +567,23 @@ class Tat3020AudioEngine(private val context: Context) {
     runCatching { mediaPlayer?.release() }
     mediaPlayer = null
     _isLocalPlaying.value = false
+    refreshPlaybackState()
+  }
+
+  fun notifyExternalPlayPauseToggle() {
+    _isMediaPlaying.value = !_isMediaPlaying.value
+  }
+
+  fun refreshPlaybackState(): Boolean {
+    val active = detectPlaybackActive()
+    _isMediaPlaying.value = active
+    return active
+  }
+
+  private fun detectPlaybackActive(): Boolean {
+    if (_isLocalPlaying.value) return true
+    if (_isCallAudioActive.value) return false
+    return runCatching { audioManager.isMusicActive }.getOrDefault(false)
   }
 
   private fun queryDisplayName(uri: Uri): String? {
@@ -537,17 +621,17 @@ class Tat3020AudioEngine(private val context: Context) {
 
     _isCallAudioActive.value = active
     if (!active && pendingMediaStreamRestore) {
-      // Call ended: restore saved STREAM_MUSIC level if a deferred volume update occurred during call
       applyStreamVolume(AudioManager.STREAM_MUSIC, savedVolumePercent.coerceAtMost(100))
       pendingMediaStreamRestore = false
     }
     reapplyLastProfile()
+    refreshPlaybackState()
   }
 
   /**
    * Updates user target volume (0..150%).
    * Only modifies Android stream volumes when [updateSystemStreams] is true, and never resets
-   * STREAM_MUSIC during an active call or when the user switches EQ/enhancements.
+   * STREAM_MUSIC during an active call or when switching EQ presets/bands/enhancements.
    */
   fun setVolumePercent(percent: Int, updateSystemStreams: Boolean = true) {
     val clamped = percent.coerceIn(0, 150)
@@ -564,8 +648,6 @@ class Tat3020AudioEngine(private val context: Context) {
       }
     }
 
-    // Re-apply active DSP gain (inputGain on DynamicsProcessing or LoudnessEnhancer fallback)
-    // without disturbing EQ bands or resetting system volume.
     applyActiveBoostAndProfile()
   }
 
@@ -597,7 +679,7 @@ class Tat3020AudioEngine(private val context: Context) {
     deEssEnabled: Boolean,
     spatialAudioEnabled: Boolean,
   ) {
-    lastMediaBandsMb = if (mediaBandsMb.size == 5) mediaBandsMb else listOf(0, 0, 0, 0, 0)
+    lastMediaBandsMb = EqPresetsCatalog.normalizeTenBands(mediaBandsMb)
     lastPresetIndex = selectedPresetIndex
     lastRequestedBassBoost = bassBoostStrength.coerceIn(0, 1000)
     lastHearingBoost = hearingBoostEnabled
@@ -637,15 +719,13 @@ class Tat3020AudioEngine(private val context: Context) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dp != null) {
       val appliedDp = applyDynamicsProcessingProfile(dp, computed, userBoostDb, callActive)
       if (!appliedDp) {
-        // Recover once if HAL invalidated the AudioEffect during Bluetooth codec switching
         reinitializeEffects(activeEffectSessionId)
         return
       }
-      // Keep legacy BassBoost/Loudness disabled when DynamicsProcessing handles them cleanly
       setBassBoostStrengthInternal(0)
       setLoudnessEnhancerGainInternal(0)
     } else {
-      applyFiveBandLevelsInternal(computed.effectiveBandsMb)
+      applyTenBandLevelsInternal(computed.effectiveBandsMb)
       setBassBoostStrengthInternal(computed.effectiveBassBoost)
       val fallbackGainMb = (userBoostDb * 100f).roundToInt().coerceIn(0, 600)
       setLoudnessEnhancerGainInternal(fallbackGainMb)
@@ -673,7 +753,7 @@ class Tat3020AudioEngine(private val context: Context) {
           (computed.recommendedInputGainDb + userBoostDb).coerceIn(-3.5f, 7.5f)
         dp.setInputGainAllChannelsTo(totalInputGainDb)
 
-        for (i in 0 until 5) {
+        for (i in 0 until EqPresetsCatalog.BAND_COUNT) {
           dp.setPreEqBandAllChannelsTo(
             i,
             DynamicsProcessing.EqBand(true, EQ_CUTOFFS_HZ[i], computed.preEqBandsDb[i]),
@@ -684,7 +764,6 @@ class Tat3020AudioEngine(private val context: Context) {
           )
         }
 
-        // Band 0 (<= 250 Hz): Bass control — suppressed during calls, smooth punch in media
         val lowBand =
           if (callActive) {
             DynamicsProcessing.MbcBand(
@@ -717,7 +796,6 @@ class Tat3020AudioEngine(private val context: Context) {
             )
           }
 
-        // Band 1 (250..3800 Hz): Vocal leveling & presence — tames fluctuations automatically on calls
         val midBand =
           if (callActive) {
             DynamicsProcessing.MbcBand(
@@ -749,7 +827,6 @@ class Tat3020AudioEngine(private val context: Context) {
             )
           }
 
-        // Band 2 (3800..20000 Hz): Highs + dynamic De-Esser when enabled
         val highAttack = if (lastDeEss) 2.0f else 8f
         val highRelease = if (lastDeEss) 45f else 80f
         val highThreshold = if (lastDeEss) -19f else -15f
@@ -779,7 +856,6 @@ class Tat3020AudioEngine(private val context: Context) {
         dp.setMbcBandAllChannelsTo(1, midBand)
         dp.setMbcBandAllChannelsTo(2, highBand)
 
-        // Stereo-linked soft peak limiter prevents 0 dBFS digital clipping & harshness
         dp.setLimiterAllChannelsTo(
           DynamicsProcessing.Limiter(
             true,
@@ -798,20 +874,20 @@ class Tat3020AudioEngine(private val context: Context) {
       .getOrDefault(false)
   }
 
-  private fun applyFiveBandLevelsInternal(fiveBandsMb: List<Int>) {
-    if (fiveBandsMb.size != 5) return
+  private fun applyTenBandLevelsInternal(tenBandsMb: List<Int>) {
+    if (tenBandsMb.size != EqPresetsCatalog.BAND_COUNT) return
     val eq = equalizer ?: return
     runCatching {
       val range = eq.bandLevelRange
       val minMb = range[0].toInt()
       val maxMb = range[1].toInt()
       val deviceBands = eq.numberOfBands.toInt()
-      val refFreqs = intArrayOf(60, 230, 910, 3600, 14000)
+      val refFreqs = EqPresetsCatalog.BAND_FREQS_HZ
 
       for (b in 0 until deviceBands) {
         val bandShort = b.toShort()
         val centerHz = (eq.getCenterFreq(bandShort) / 1000).coerceAtLeast(20)
-        val interpolated = interpolateGain(centerHz, refFreqs, fiveBandsMb)
+        val interpolated = EqPresetsCatalog.interpolateBandGain(centerHz, refFreqs, tenBandsMb)
         val clamped = interpolated.coerceIn(minMb, maxMb).toShort()
         eq.setBandLevel(bandShort, clamped)
       }
@@ -825,7 +901,7 @@ class Tat3020AudioEngine(private val context: Context) {
         eq.usePreset(devicePresetIndex.toShort())
         eq.enabled = true
         val numBands = eq.numberOfBands.toInt()
-        val refFreqs = intArrayOf(60, 230, 910, 3600, 14000)
+        val refFreqs = EqPresetsCatalog.BAND_FREQS_HZ
         val bandFreqs = (0 until numBands).map { eq.getCenterFreq(it.toShort()) / 1000 }
         val bandLevels = (0 until numBands).map { eq.getBandLevel(it.toShort()).toInt() }
         refFreqs.map { targetHz ->
@@ -865,7 +941,6 @@ class Tat3020AudioEngine(private val context: Context) {
   private fun setSpatialStrengthInternal(enabled: Boolean) {
     val v = virtualizer ?: return
     runCatching {
-      // Musical stereo width (520/1000) avoids hollow phase comb-filtering artifacts
       v.setStrength(if (enabled) 520.toShort() else 0.toShort())
       v.enabled = enabled
     }
@@ -918,22 +993,9 @@ class Tat3020AudioEngine(private val context: Context) {
     return state != TelephonyManager.CALL_STATE_IDLE
   }
 
-  private fun interpolateGain(centerHz: Int, refFreqs: IntArray, gains: List<Int>): Int {
-    if (centerHz <= refFreqs.first()) return gains.first()
-    if (centerHz >= refFreqs.last()) return gains.last()
-    for (i in 0 until refFreqs.size - 1) {
-      val f0 = refFreqs[i]
-      val f1 = refFreqs[i + 1]
-      if (centerHz in f0..f1) {
-        val t = (centerHz - f0).toFloat() / (f1 - f0).toFloat()
-        return (gains[i] + t * (gains[i + 1] - gains[i])).roundToInt()
-      }
-    }
-    return 0
-  }
-
   private companion object {
-    val EQ_CUTOFFS_HZ = floatArrayOf(120f, 460f, 1800f, 7000f, 20000f)
+    val EQ_CUTOFFS_HZ =
+      floatArrayOf(45f, 90f, 180f, 355f, 710f, 1400f, 2800f, 5600f, 11200f, 20000f)
     val MBC_CUTOFFS_HZ = floatArrayOf(250f, 3800f, 20000f)
   }
 }

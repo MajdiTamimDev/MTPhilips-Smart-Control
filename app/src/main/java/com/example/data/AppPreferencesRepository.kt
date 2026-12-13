@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.audio.EqPresetsCatalog
 import com.example.model.AppLanguage
 import com.example.model.CustomPresetSlot
 import com.example.model.DisplayMode
@@ -71,20 +72,28 @@ class AppPreferencesRepository(private val context: Context) {
           null
         }
       val bandList =
-        prefs[Keys.EQ_BANDS]
-          ?.split(",")
-          ?.mapNotNull { it.trim().toIntOrNull() }
-          ?.takeIf { it.size == 5 } ?: listOf(0, 0, 0, 0, 0)
+        EqPresetsCatalog.normalizeTenBands(
+          prefs[Keys.EQ_BANDS]
+            ?.split(",")
+            ?.mapNotNull { it.trim().toIntOrNull() }
+            .orEmpty(),
+        )
 
       val defaultSlots = CustomPresetSlot.defaults()
       val customSlots =
         defaultSlots.map { def ->
           val savedName = prefs[Keys.customPresetNameKey(def.index)]?.takeIf { it.isNotBlank() } ?: def.name
-          val savedBands =
+          val rawSlotBands =
             prefs[Keys.customPresetBandsKey(def.index)]
               ?.split(",")
               ?.mapNotNull { it.trim().toIntOrNull() }
-              ?.takeIf { it.size == 5 } ?: def.bandsMb
+              .orEmpty()
+          val savedBands =
+            if (rawSlotBands.size == EqPresetsCatalog.BAND_COUNT || rawSlotBands.size == 5) {
+              EqPresetsCatalog.normalizeTenBands(rawSlotBands)
+            } else {
+              def.bandsMb
+            }
           CustomPresetSlot(index = def.index, name = savedName, bandsMb = savedBands)
         }
 
@@ -216,10 +225,11 @@ class AppPreferencesRepository(private val context: Context) {
     bandLevels: List<Int>,
     bassBoost: Int,
   ) {
+    val normalized = EqPresetsCatalog.normalizeTenBands(bandLevels)
     context.dataStore.edit {
       it[Keys.VOLUME_PERCENT] = volumePercent.coerceIn(0, 150)
       it[Keys.EQ_PRESET_INDEX] = eqPresetIndex
-      it[Keys.EQ_BANDS] = bandLevels.joinToString(",")
+      it[Keys.EQ_BANDS] = normalized.joinToString(",")
       it[Keys.BASS_BOOST] = bassBoost.coerceIn(0, 1000)
     }
   }
@@ -237,13 +247,14 @@ class AppPreferencesRepository(private val context: Context) {
   }
 
   suspend fun saveCustomPresetSlot(slotIndex: Int, name: String, bandsMb: List<Int>) {
-    if (slotIndex !in 0..5 || bandsMb.size != 5) return
+    if (slotIndex !in 0..5) return
+    val normalized = EqPresetsCatalog.normalizeTenBands(bandsMb)
     val cleanName = name.trim().ifEmpty { "Preset ${slotIndex + 1}" }
     context.dataStore.edit {
       it[Keys.customPresetNameKey(slotIndex)] = cleanName
-      it[Keys.customPresetBandsKey(slotIndex)] = bandsMb.map { b -> b.coerceIn(-1200, 1200) }.joinToString(",")
+      it[Keys.customPresetBandsKey(slotIndex)] = normalized.joinToString(",")
       it[Keys.EQ_PRESET_INDEX] = 6 + slotIndex
-      it[Keys.EQ_BANDS] = bandsMb.map { b -> b.coerceIn(-1200, 1200) }.joinToString(",")
+      it[Keys.EQ_BANDS] = normalized.joinToString(",")
     }
   }
 }

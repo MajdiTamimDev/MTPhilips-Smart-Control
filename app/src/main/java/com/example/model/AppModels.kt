@@ -65,12 +65,12 @@ data class CustomPresetSlot(
   companion object {
     fun defaults(): List<CustomPresetSlot> =
       listOf(
-        CustomPresetSlot(0, "Preset 1", listOf(0, 0, 0, 0, 0)),
-        CustomPresetSlot(1, "Preset 2", listOf(400, 200, 0, 150, 300)),
-        CustomPresetSlot(2, "Preset 3", listOf(-200, 100, 450, 350, 100)),
-        CustomPresetSlot(3, "Preset 4", listOf(600, 350, 50, 100, 250)),
-        CustomPresetSlot(4, "Preset 5", listOf(100, 0, 200, 450, 600)),
-        CustomPresetSlot(5, "Preset 6", listOf(200, 150, 100, -150, -300)),
+        CustomPresetSlot(0, "Preset 1", listOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
+        CustomPresetSlot(1, "Preset 2", listOf(400, 350, 200, 100, 0, 50, 150, 200, 300, 350)),
+        CustomPresetSlot(2, "Preset 3", listOf(-200, -100, 100, 250, 450, 450, 350, 200, 100, 50)),
+        CustomPresetSlot(3, "Preset 4", listOf(600, 500, 350, 150, 50, 50, 100, 200, 250, 300)),
+        CustomPresetSlot(4, "Preset 5", listOf(100, 50, 0, 100, 200, 300, 450, 550, 600, 550)),
+        CustomPresetSlot(5, "Preset 6", listOf(200, 200, 150, 100, 100, 0, -150, -250, -300, -350)),
       )
   }
 }
@@ -83,8 +83,8 @@ data class AudioDiagnostics(
   val activeAudioProfile: AudioProfileMode = AudioProfileMode.MEDIA,
   val blockedDanceDuringCall: Boolean = false,
   val globalSessionError: String? = null,
-  val equalizerBandCount: Int = 5,
-  val equalizerBandFreqHz: List<Int> = listOf(60, 230, 910, 3600, 14000),
+  val equalizerBandCount: Int = 10,
+  val equalizerBandFreqHz: List<Int> = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000),
   val devicePresets: List<String> = emptyList(),
 )
 
@@ -153,9 +153,9 @@ data class UserPreferences(
   val rightTouchEnabled: Boolean = true,
   val savedLocation: SavedLocation? = null,
   val volumePercent: Int = 70,
-  // 0..5 = Philips presets (Normal, Rock, Pop, Jazz, Classic, Dance), 6..11 = Custom Slots 1..6, -1 = Manual
+  // 0..5 = Philips presets, 6..11 = Custom Slots 1..6, 12..17 = Pro DSP presets, -1 = Manual
   val eqPresetIndex: Int = 0,
-  val eqBandLevelsMillibels: List<Int> = listOf(0, 0, 0, 0, 0),
+  val eqBandLevelsMillibels: List<Int> = listOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
   val bassBoostStrength: Int = 0,
   val hearingBoostEnabled: Boolean = false,
   val deEssEnabled: Boolean = false,

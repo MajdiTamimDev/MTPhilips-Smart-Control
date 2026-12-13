@@ -1,16 +1,21 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -39,11 +44,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,12 +57,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -73,6 +86,7 @@ import com.example.ui.theme.LocalGlossyPalette
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun DialpadDialog(
@@ -213,6 +227,7 @@ fun EqualizerDialog(
   isCallAudioActive: Boolean,
   audioDiagnostics: AudioDiagnostics,
   onSelectPhilipsEq: (Int) -> Unit,
+  onSelectProDsp: (Int) -> Unit,
   onSelectCustomSlot: (Int) -> Unit,
   onSaveCurrentToSlot: (Int, String) -> Unit,
   onRenameCustomSlot: (Int, String) -> Unit,
@@ -224,47 +239,68 @@ fun EqualizerDialog(
   val palette = LocalGlossyPalette.current
   var renameSlotIndex by remember { mutableIntStateOf(-1) }
   val activeSlotIndex = if (eqPresetIndex in 6..11) eqPresetIndex - 6 else 0
+  val normalizedBands = remember(eqBandsMb) { EqPresetsCatalog.normalizeTenBands(eqBandsMb) }
 
   Dialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
     GlossyCard(
-      modifier = Modifier.fillMaxWidth(0.94f).windowInsetsPadding(WindowInsets.safeDrawing),
+      modifier = Modifier.fillMaxWidth(0.95f).windowInsetsPadding(WindowInsets.safeDrawing),
       cornerRadius = 24.dp,
     ) {
       Column(
-        modifier = Modifier.fillMaxWidth().padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
       ) {
+        // Header row: Title + 10-Band DSP badge + Profile indicator
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = palette.accentSecondary)
-            Spacer(Modifier.width(6.dp))
+            Icon(
+              Icons.Rounded.GraphicEq,
+              contentDescription = null,
+              tint = palette.accentSecondary,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(5.dp))
             Text(
               text = strings.equalizerTitle,
               color = palette.textPrimary,
               fontWeight = FontWeight.ExtraBold,
-              fontSize = 17.sp,
+              fontSize = 16.sp,
             )
+            Spacer(Modifier.width(6.dp))
+            Box(
+              modifier =
+                Modifier.clip(RoundedCornerShape(8.dp))
+                  .background(palette.themeStep2.copy(alpha = 0.22f))
+                  .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+              Text(
+                text = strings.eqTenBandBadge,
+                color = palette.themeStep2,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+              )
+            }
           }
           Box(
             modifier =
-              Modifier.clip(RoundedCornerShape(10.dp))
+              Modifier.clip(RoundedCornerShape(9.dp))
                 .background(
                   if (isCallAudioActive) palette.warning.copy(alpha = 0.22f)
                   else palette.accentPrimary.copy(alpha = 0.22f),
                 )
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 7.dp, vertical = 3.dp),
           ) {
             Text(
               text = if (isCallAudioActive) strings.danceBlockedCallNote else strings.activeProfileMedia,
               color = if (isCallAudioActive) palette.warning else palette.accentSecondary,
-              fontSize = 10.sp,
+              fontSize = 9.5.sp,
               fontWeight = FontWeight.Bold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -276,18 +312,18 @@ fun EqualizerDialog(
           Text(
             text = strings.globalEqUnavailableNote,
             color = palette.warning,
-            fontSize = 10.5.sp,
+            fontSize = 10.sp,
             fontWeight = FontWeight.Medium,
           )
         }
 
-        // 6 Standard Philips Presets (2 rows x 3 cols)
-        Text(strings.philipsPresetsLabel, color = palette.textSecondary, fontSize = 10.5.sp)
+        // 1. Standard Philips Presets (2 rows x 3 cols)
+        Text(strings.philipsPresetsLabel, color = palette.textSecondary, fontSize = 10.sp)
         val presets = EqPresetsCatalog.philipsPresets
         for (row in 0 until 2) {
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
           ) {
             for (col in 0 until 3) {
               val idx = row * 3 + col
@@ -297,8 +333,8 @@ fun EqualizerDialog(
               Box(
                 modifier =
                   Modifier.weight(1f)
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .height(29.dp)
+                    .clip(RoundedCornerShape(9.dp))
                     .background(
                       when {
                         blocked -> palette.danger.copy(alpha = 0.16f)
@@ -309,10 +345,10 @@ fun EqualizerDialog(
                     .border(
                       width = 1.dp,
                       color = if (selected) palette.accentSecondary else palette.rimLight,
-                      shape = RoundedCornerShape(10.dp),
+                      shape = RoundedCornerShape(9.dp),
                     )
                     .clickable { onSelectPhilipsEq(idx) }
-                    .padding(horizontal = 6.dp)
+                    .padding(horizontal = 4.dp)
                     .testTag("eq_philips_$idx"),
                 contentAlignment = Alignment.Center,
               ) {
@@ -324,7 +360,7 @@ fun EqualizerDialog(
                       selected -> Color.White
                       else -> palette.textPrimary
                     },
-                  fontSize = 11.sp,
+                  fontSize = 10.5.sp,
                   fontWeight = FontWeight.Bold,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
@@ -334,7 +370,61 @@ fun EqualizerDialog(
           }
         }
 
-        // 6 User-Saveable & Renamable Custom Presets (2 rows x 3 cols)
+        // 2. Studio DSP Presets (Android Multi-Band curves, honest DSP labeling, 2 rows x 3 cols)
+        Text(strings.proDspPresetsLabel, color = palette.textSecondary, fontSize = 10.sp)
+        val proPresets = EqPresetsCatalog.proDspPresets
+        for (row in 0 until 2) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+          ) {
+            for (col in 0 until 3) {
+              val idx = row * 3 + col
+              val preset = proPresets[idx]
+              val globalIdx = EqPresetsCatalog.PRO_DSP_OFFSET + idx
+              val selected = eqPresetIndex == globalIdx
+              val blocked = isCallAudioActive && EqPresetsCatalog.isHeavyBassPreset(globalIdx)
+              Box(
+                modifier =
+                  Modifier.weight(1f)
+                    .height(29.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(
+                      when {
+                        blocked -> palette.danger.copy(alpha = 0.16f)
+                        selected -> palette.themeStep3
+                        else -> palette.gaugeTrack
+                      },
+                    )
+                    .border(
+                      width = 1.dp,
+                      color = if (selected) Color.White.copy(alpha = 0.55f) else palette.rimLight,
+                      shape = RoundedCornerShape(9.dp),
+                    )
+                    .clickable { onSelectProDsp(idx) }
+                    .padding(horizontal = 4.dp)
+                    .testTag("eq_pro_dsp_$idx"),
+                contentAlignment = Alignment.Center,
+              ) {
+                Text(
+                  text = if (strings.isRtl) preset.nameAr else preset.nameEn,
+                  color =
+                    when {
+                      blocked -> palette.danger
+                      selected -> Color.White
+                      else -> palette.textPrimary
+                    },
+                  fontSize = 10.5.sp,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
+        }
+
+        // 3. 6 User-Saveable & Renamable Custom Presets (2 rows x 3 cols)
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -343,7 +433,7 @@ fun EqualizerDialog(
           Text(
             text = strings.customSlotsLabel,
             color = palette.textSecondary,
-            fontSize = 10.5.sp,
+            fontSize = 10.sp,
             modifier = Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -351,12 +441,12 @@ fun EqualizerDialog(
           Box(
             modifier =
               Modifier.clip(RoundedCornerShape(8.dp))
-                .background(palette.accentPrimary.copy(alpha = 0.20f))
+                .background(palette.accentPrimary.copy(alpha = 0.22f))
                 .clickable {
                   val slot = customPresets.getOrNull(activeSlotIndex)
                   onSaveCurrentToSlot(activeSlotIndex, slot?.name ?: "Preset ${activeSlotIndex + 1}")
                 }
-                .padding(horizontal = 8.dp, vertical = 3.dp)
+                .padding(horizontal = 8.dp, vertical = 2.dp)
                 .testTag("eq_save_to_slot_button"),
           ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -364,13 +454,13 @@ fun EqualizerDialog(
                 Icons.Rounded.BookmarkAdd,
                 contentDescription = strings.saveToSlotBtn,
                 tint = palette.accentSecondary,
-                modifier = Modifier.size(13.dp),
+                modifier = Modifier.size(12.dp),
               )
               Spacer(Modifier.width(4.dp))
               Text(
                 text = strings.saveToSlotBtn,
                 color = palette.accentSecondary,
-                fontSize = 10.sp,
+                fontSize = 9.5.sp,
                 fontWeight = FontWeight.Bold,
               )
             }
@@ -380,22 +470,25 @@ fun EqualizerDialog(
         for (row in 0 until 2) {
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
           ) {
             for (col in 0 until 3) {
               val idx = row * 3 + col
-              val slot = customPresets.getOrElse(idx) { CustomPresetSlot(idx, "Preset ${idx + 1}", listOf(0, 0, 0, 0, 0)) }
+              val slot =
+                customPresets.getOrElse(idx) {
+                  CustomPresetSlot(idx, "Preset ${idx + 1}", List(EqPresetsCatalog.BAND_COUNT) { 0 })
+                }
               val selected = eqPresetIndex == 6 + idx
               Row(
                 modifier =
                   Modifier.weight(1f)
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .height(29.dp)
+                    .clip(RoundedCornerShape(9.dp))
                     .background(if (selected) palette.accentSecondary else palette.gaugeTrack)
                     .border(
                       width = 1.dp,
-                      color = if (selected) Color.White.copy(alpha = 0.5f) else palette.rimLight,
-                      shape = RoundedCornerShape(10.dp),
+                      color = if (selected) Color.White.copy(alpha = 0.55f) else palette.rimLight,
+                      shape = RoundedCornerShape(9.dp),
                     )
                     .combinedClickable(
                       onClick = { onSelectCustomSlot(idx) },
@@ -409,7 +502,7 @@ fun EqualizerDialog(
                 Text(
                   text = slot.name,
                   color = if (selected) Color.White else palette.textPrimary,
-                  fontSize = 10.5.sp,
+                  fontSize = 10.sp,
                   fontWeight = FontWeight.SemiBold,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
@@ -419,61 +512,30 @@ fun EqualizerDialog(
                   imageVector = Icons.Rounded.Edit,
                   contentDescription = strings.renameSlotTitle,
                   tint = if (selected) Color.White else palette.textSecondary,
-                  modifier =
-                    Modifier.size(14.dp).clickable {
-                      renameSlotIndex = idx
-                    },
+                  modifier = Modifier.size(13.dp).clickable { renameSlotIndex = idx },
                 )
               }
             }
           }
         }
 
-        // 5-band compact sliders
-        val labels = listOf("60", "230", "910", "3.6k", "14k")
-        eqBandsMb.forEachIndexed { i, level ->
-          Row(
-            modifier = Modifier.fillMaxWidth().height(25.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Text(
-              text = labels.getOrElse(i) { "" },
-              color = palette.textSecondary,
-              fontSize = 10.sp,
-              modifier = Modifier.width(34.dp),
-            )
-            Slider(
-              value = level.toFloat(),
-              onValueChange = { onSetEqBand(i, it.toInt()) },
-              valueRange = -1200f..1200f,
-              colors =
-                SliderDefaults.colors(
-                  thumbColor = palette.accentSecondary,
-                  activeTrackColor = palette.accentPrimary,
-                ),
-              modifier = Modifier.weight(1f),
-            )
-            Text(
-              text = "${level / 100}",
-              color = palette.textPrimary,
-              fontSize = 10.sp,
-              modifier = Modifier.width(26.dp),
-              textAlign = TextAlign.End,
-            )
-          }
-        }
+        // 4. 10-Band Vertical Graphic Equalizer + Visible dB Scale (always LTR: 31Hz -> 16kHz)
+        TenBandVerticalEqualizerDeck(
+          bandsMb = normalizedBands,
+          onSetBand = onSetEqBand,
+        )
 
-        // Bass Boost 0 - 1000
+        // 5. Bass Boost 0 - 1000
         Row(
-          modifier = Modifier.fillMaxWidth().height(28.dp),
+          modifier = Modifier.fillMaxWidth().height(26.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Text(
             text = "${strings.bassBoostLabel} (${if (isCallAudioActive) 0 else bassBoost})",
             color = if (isCallAudioActive) palette.textSecondary else palette.textPrimary,
-            fontSize = 11.sp,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.width(105.dp),
+            modifier = Modifier.width(108.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
@@ -486,6 +548,7 @@ fun EqualizerDialog(
           )
         }
 
+        // Bottom actions
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -493,9 +556,11 @@ fun EqualizerDialog(
         ) {
           OutlinedButton(
             onClick = onResetEq,
-            modifier = Modifier.height(40.dp).testTag("eq_dialog_reset_button"),
-          ) { Text(strings.eqResetBtn, fontWeight = FontWeight.Bold) }
-          TextButton(onClick = onDismiss, modifier = Modifier.height(40.dp)) { Text(strings.close) }
+            modifier = Modifier.height(38.dp).testTag("eq_dialog_reset_button"),
+          ) { Text(strings.eqResetBtn, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+          TextButton(onClick = onDismiss, modifier = Modifier.height(38.dp)) {
+            Text(strings.close, fontWeight = FontWeight.SemiBold)
+          }
         }
       }
     }
@@ -529,6 +594,242 @@ fun EqualizerDialog(
         TextButton(onClick = { renameSlotIndex = -1 }) { Text(strings.close) }
       },
     )
+  }
+}
+
+@Composable
+private fun TenBandVerticalEqualizerDeck(
+  bandsMb: List<Int>,
+  onSetBand: (Int, Int) -> Unit,
+) {
+  val palette = LocalGlossyPalette.current
+  val freqLabels = EqPresetsCatalog.BAND_SHORT_LABELS
+
+  CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+    Column(
+      modifier =
+        Modifier.fillMaxWidth()
+          .clip(RoundedCornerShape(14.dp))
+          .background(palette.gaugeTrack)
+          .border(1.dp, palette.rimLight, RoundedCornerShape(14.dp))
+          .padding(horizontal = 6.dp, vertical = 7.dp),
+      verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+      // Top dB value labels row
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "dB",
+          color = palette.textSecondary,
+          fontSize = 8.5.sp,
+          fontWeight = FontWeight.Bold,
+          modifier = Modifier.width(28.dp),
+          textAlign = TextAlign.Center,
+        )
+        bandsMb.forEach { mb ->
+          val dbText = formatDbCompact(mb)
+          val valueColor =
+            when {
+              mb > 0 -> palette.accentSecondary
+              mb < 0 -> palette.themeStep4
+              else -> palette.textSecondary
+            }
+          Text(
+            text = dbText,
+            color = valueColor,
+            fontSize = 8.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.weight(1f),
+          )
+        }
+      }
+
+      // Main dB Scale + 10 Vertical Slider Tracks
+      Row(
+        modifier = Modifier.fillMaxWidth().height(128.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        // Vertical dB Scale (+12 / +6 / 0 / -6 / -12)
+        Column(
+          modifier = Modifier.width(28.dp).fillMaxHeight(),
+          verticalArrangement = Arrangement.SpaceBetween,
+          horizontalAlignment = Alignment.End,
+        ) {
+          listOf("+12", "+6", "0", "-6", "-12").forEach { mark ->
+            Text(
+              text = mark,
+              color = if (mark == "0") palette.accentSecondary else palette.textSecondary,
+              fontSize = 8.sp,
+              fontWeight = if (mark == "0") FontWeight.Bold else FontWeight.Medium,
+              maxLines = 1,
+              modifier = Modifier.padding(end = 4.dp),
+            )
+          }
+        }
+
+        // Background reference gridlines + 10 interactive vertical faders
+        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+          Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val levels = floatArrayOf(0.06f, 0.28f, 0.50f, 0.72f, 0.94f)
+            levels.forEachIndexed { idx, frac ->
+              val y = h * frac
+              val isZero = idx == 2
+              drawLine(
+                color =
+                  if (isZero) palette.accentSecondary.copy(alpha = 0.45f)
+                  else palette.rimLight.copy(alpha = 0.22f),
+                start = Offset(0f, y),
+                end = Offset(w, y),
+                strokeWidth = if (isZero) 1.3.dp.toPx() else 0.8.dp.toPx(),
+              )
+            }
+          }
+
+          Row(modifier = Modifier.fillMaxSize()) {
+            bandsMb.forEachIndexed { index, levelMb ->
+              val ratio = index / 9f
+              val bandColor =
+                when {
+                  ratio < 0.34f -> lerp(palette.themeStep1, palette.themeStep2, ratio / 0.34f)
+                  ratio < 0.67f -> lerp(palette.themeStep2, palette.themeStep3, (ratio - 0.34f) / 0.33f)
+                  else -> lerp(palette.themeStep3, palette.themeStep4, (ratio - 0.67f) / 0.33f)
+                }
+              VerticalEqFader(
+                levelMb = levelMb,
+                accentColor = bandColor,
+                onChangeMb = { onSetBand(index, it) },
+                modifier = Modifier.weight(1f).fillMaxHeight().testTag("eq_band_slider_$index"),
+              )
+            }
+          }
+        }
+      }
+
+      // Bottom Frequency labels row (31Hz -> 16kHz)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "Hz",
+          color = palette.textSecondary,
+          fontSize = 8.5.sp,
+          fontWeight = FontWeight.Bold,
+          modifier = Modifier.width(28.dp),
+          textAlign = TextAlign.Center,
+        )
+        freqLabels.forEach { hzLabel ->
+          Text(
+            text = hzLabel,
+            color = palette.textSecondary,
+            fontSize = 8.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.weight(1f),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun VerticalEqFader(
+  levelMb: Int,
+  accentColor: Color,
+  onChangeMb: (Int) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val palette = LocalGlossyPalette.current
+  var heightPx by remember { mutableIntStateOf(1) }
+
+  fun updateFromY(y: Float) {
+    val usablePad = heightPx * 0.06f
+    val usableSpan = (heightPx - usablePad * 2f).coerceAtLeast(1f)
+    val frac = ((y - usablePad) / usableSpan).coerceIn(0f, 1f)
+    val mb = ((1f - frac * 2f) * 1200f).roundToInt().coerceIn(-1200, 1200)
+    // Snap cleanly to 50 mB (0.5 dB) increments for crisp precision
+    val snapped = ((mb / 50f).roundToInt() * 50).coerceIn(-1200, 1200)
+    onChangeMb(snapped)
+  }
+
+  Box(
+    modifier =
+      modifier
+        .onSizeChanged { heightPx = it.height.coerceAtLeast(1) }
+        .pointerInput(Unit) {
+          detectTapGestures { offset -> updateFromY(offset.y) }
+        }
+        .pointerInput(Unit) {
+          detectVerticalDragGestures(
+            onVerticalDrag = { change, _ ->
+              change.consume()
+              updateFromY(change.position.y)
+            },
+          )
+        },
+  ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      val pad = size.height * 0.06f
+      val span = (size.height - pad * 2f).coerceAtLeast(1f)
+      val cx = size.width / 2f
+      val midY = pad + span * 0.5f
+      val fracFromTop = (1f - (levelMb.coerceIn(-1200, 1200) / 1200f)) * 0.5f
+      val thumbY = pad + span * fracFromTop
+
+      // Background rail
+      val railW = 3.dp.toPx()
+      drawRoundRect(
+        color = palette.rimLight.copy(alpha = 0.28f),
+        topLeft = Offset(cx - railW / 2f, pad),
+        size = Size(railW, span),
+        cornerRadius = CornerRadius(railW / 2f, railW / 2f),
+      )
+
+      // Active bidirectional gain bar from 0 dB center line
+      val barTop = minOf(midY, thumbY)
+      val barHeight = kotlin.math.abs(thumbY - midY).coerceAtLeast(2.dp.toPx())
+      val barW = 5.dp.toPx()
+      drawRoundRect(
+        brush = Brush.verticalGradient(listOf(accentColor, palette.accentSecondary)),
+        topLeft = Offset(cx - barW / 2f, barTop),
+        size = Size(barW, barHeight),
+        cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+      )
+
+      // Tactile glowing thumb knob
+      val thumbW = 14.dp.toPx().coerceAtMost(size.width * 0.78f)
+      val thumbH = 9.dp.toPx()
+      drawRoundRect(
+        color = Color.White,
+        topLeft = Offset(cx - thumbW / 2f - 1.dp.toPx(), thumbY - thumbH / 2f - 1.dp.toPx()),
+        size = Size(thumbW + 2.dp.toPx(), thumbH + 2.dp.toPx()),
+        cornerRadius = CornerRadius(thumbH / 2f, thumbH / 2f),
+      )
+      drawRoundRect(
+        color = accentColor,
+        topLeft = Offset(cx - thumbW / 2f, thumbY - thumbH / 2f),
+        size = Size(thumbW, thumbH),
+        cornerRadius = CornerRadius(thumbH / 2f, thumbH / 2f),
+      )
+    }
+  }
+}
+
+private fun formatDbCompact(mb: Int): String {
+  if (mb == 0) return "0"
+  return if (mb % 100 == 0) {
+    val d = mb / 100
+    if (d > 0) "+$d" else "$d"
+  } else {
+    String.format(Locale.US, "%+.1f", mb / 100f)
   }
 }
 

@@ -156,6 +156,7 @@ private fun MainAppRoot(
   val callAudioRoute by viewModel.callAudioRoute.collectAsStateWithLifecycle()
   val localTrackTitle by viewModel.localTrackTitle.collectAsStateWithLifecycle()
   val isLocalPlaying by viewModel.isLocalPlaying.collectAsStateWithLifecycle()
+  val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
   val hardwareReport by viewModel.hardwareReport.collectAsStateWithLifecycle()
   val permissionStatuses by viewModel.permissionStatuses.collectAsStateWithLifecycle()
   val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
@@ -397,6 +398,7 @@ private fun MainAppRoot(
                   isCallAudioActive = isCallAudioActive,
                   localTrackTitle = localTrackTitle,
                   isLocalPlaying = isLocalPlaying,
+                  isPlaying = isPlaying,
                   audioDiagnostics = audioDiag,
                   savedLocation = prefs.savedLocation,
                   onPrev = viewModel::sendPrevTrack,
@@ -406,6 +408,7 @@ private fun MainAppRoot(
                   onPickAudioFile = { audioPickerLauncher.launch(arrayOf("audio/*")) },
                   onVolumeChange = viewModel::setVolumePercent,
                   onSelectPhilipsEq = viewModel::selectPhilipsEqPreset,
+                  onSelectProDsp = viewModel::selectProDspPreset,
                   onSelectCustomSlot = viewModel::selectCustomSlotPreset,
                   onSaveCurrentToSlot = viewModel::saveCurrentEqToSlot,
                   onRenameCustomSlot = viewModel::renameCustomSlot,

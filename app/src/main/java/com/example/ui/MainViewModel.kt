@@ -77,6 +77,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val isCallAudioActive: StateFlow<Boolean> = audio.isCallAudioActive
   val localTrackTitle: StateFlow<String?> = audio.localTrackTitle
   val isLocalPlaying: StateFlow<Boolean> = audio.isLocalPlaying
+  val isPlaying: StateFlow<Boolean> = audio.isMediaPlaying
 
   private val _currentTab = MutableStateFlow(AppTab.CALLS)
   val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
@@ -138,17 +139,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
       }
     }
-    // Lightweight monitor to keep Call/Media EQ switching & call audio route synced across all Android versions
+    // Lightweight monitor to keep Call/Media EQ switching, call audio route, & playback synced
     viewModelScope.launch {
       while (isActive) {
         val prevCall = audio.isCallAudioActive.value
         val nowCall = audio.refreshCallState()
         audio.refreshMicMuteState()
+        audio.refreshPlaybackState()
         _callAudioRoute.value = actions.currentAudioRoute()
         if (prevCall != nowCall) {
           refreshHardwareCheck(reinitAudio = false)
         }
-        delay(1_500L)
+        delay(1_000L)
       }
     }
   }
@@ -240,15 +242,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun sendPrevTrack() = actions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+  fun sendPrevTrack() {
+    actions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+    viewModelScope.launch {
+      delay(250L)
+      audio.refreshPlaybackState()
+    }
+  }
 
   fun sendPlayPause() {
     if (!audio.toggleLocalPlayPause()) {
       actions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+      audio.notifyExternalPlayPauseToggle()
+      viewModelScope.launch {
+        delay(350L)
+        audio.refreshPlaybackState()
+      }
     }
   }
 
-  fun sendNextTrack() = actions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+  fun sendNextTrack() {
+    actions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+    viewModelScope.launch {
+      delay(250L)
+      audio.refreshPlaybackState()
+    }
+  }
 
   fun openMusicApp() {
     if (!actions.openMusicAppChooser(currentStrings().musicChooserTitle)) {
@@ -329,6 +348,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     showToast(currentStrings().msgEqReset)
   }
 
+  fun selectProDspPreset(proIndex: Int) {
+    val preset = EqPresetsCatalog.proDspPresets.getOrNull(proIndex) ?: return
+    val p = preferences.value
+    val presetId = EqPresetsCatalog.PRO_DSP_OFFSET + proIndex
+    applyAudioConfigImmediately(
+      bandsMb = preset.bandsMb,
+      presetIndex = presetId,
+      bassBoost = p.bassBoostStrength,
+      hearingBoost = p.hearingBoostEnabled,
+      deEss = p.deEssEnabled,
+      spatialAudio = p.spatialAudioEnabled,
+    )
+    if (audio.isCallAudioActive.value && EqPresetsCatalog.isHeavyBassPreset(presetId)) {
+      showToast(currentStrings().danceBlockedCallNote)
+    }
+    viewModelScope.launch {
+      prefsRepo.saveAudioSettings(p.volumePercent, presetId, preset.bandsMb, p.bassBoostStrength)
+    }
+  }
+
   fun selectCustomSlotPreset(slotIndex: Int) {
     val p = preferences.value
     val slot = p.customPresets.getOrNull(slotIndex) ?: return
@@ -365,7 +404,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun setEqBand(bandIndex: Int, millibels: Int) {
     val p = preferences.value
-    val updated = p.eqBandLevelsMillibels.toMutableList()
+    val updated = EqPresetsCatalog.normalizeTenBands(p.eqBandLevelsMillibels).toMutableList()
     if (bandIndex in updated.indices) {
       updated[bandIndex] = millibels.coerceIn(-1200, 1200)
       applyAudioConfigImmediately(

@@ -548,6 +548,7 @@ fun MediaScreen(
   isCallAudioActive: Boolean,
   localTrackTitle: String?,
   isLocalPlaying: Boolean,
+  isPlaying: Boolean,
   audioDiagnostics: AudioDiagnostics,
   savedLocation: SavedLocation?,
   onPrev: () -> Unit,
@@ -557,6 +558,7 @@ fun MediaScreen(
   onPickAudioFile: () -> Unit,
   onVolumeChange: (Int) -> Unit,
   onSelectPhilipsEq: (Int) -> Unit,
+  onSelectProDsp: (Int) -> Unit,
   onSelectCustomSlot: (Int) -> Unit,
   onSaveCurrentToSlot: (Int, String) -> Unit,
   onRenameCustomSlot: (Int, String) -> Unit,
@@ -577,10 +579,14 @@ fun MediaScreen(
 ) {
   val palette = LocalGlossyPalette.current
   val isConnected = connectionState == BleConnectionState.CONNECTED
+  val isTransportPlaying = isPlaying || isLocalPlaying
   var showEqDialog by remember { mutableStateOf(false) }
   var showFindDialog by remember { mutableStateOf(false) }
   var showMusicSourceDialog by remember { mutableStateOf(false) }
 
+  val proDspRange =
+    EqPresetsCatalog.PRO_DSP_OFFSET until
+      (EqPresetsCatalog.PRO_DSP_OFFSET + EqPresetsCatalog.proDspPresets.size)
   val activePresetTitle =
     when {
       isCallAudioActive -> strings.danceBlockedCallNote
@@ -589,6 +595,10 @@ fun MediaScreen(
         if (strings.isRtl) p.nameAr else p.nameEn
       }
       eqPresetIndex in 6..11 -> customPresets.getOrNull(eqPresetIndex - 6)?.name ?: "Preset"
+      eqPresetIndex in proDspRange -> {
+        val p = EqPresetsCatalog.proDspPresets[eqPresetIndex - EqPresetsCatalog.PRO_DSP_OFFSET]
+        if (strings.isRtl) p.nameAr else p.nameEn
+      }
       else -> "Custom"
     }
 
@@ -661,7 +671,7 @@ fun MediaScreen(
 
     // 2. Clean Interactive Dual-Tone Spectral Waveform (zero buttons or badges inside)
     AnimatedAudioVisualizer(
-      isActive = isConnected || isLocalPlaying,
+      isActive = isConnected || isTransportPlaying,
       onClick = onPlayPause,
       modifier = Modifier.fillMaxWidth().weight(0.15f),
     )
@@ -680,21 +690,30 @@ fun MediaScreen(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
+          val hasLocalTrack = !localTrackTitle.isNullOrBlank()
           GlossyBigButton(
             label = strings.prevTrack,
             icon = Icons.Rounded.SkipPrevious,
-            gradientTop = lerp(palette.cardTop, palette.themeStep1, 0.36f),
-            gradientBottom = lerp(palette.cardBottom, palette.themeStep1, 0.22f),
+            gradientTop = lerp(palette.cardTop, palette.themeStep1, 0.34f),
+            gradientBottom = lerp(palette.cardBottom, palette.themeStep1, 0.18f),
             contentColor = palette.textPrimary,
+            iconTint = palette.themeStep1,
             onClick = onPrev,
             modifier = Modifier.weight(1f).fillMaxHeight(),
             testTagName = "media_prev_button",
           )
           GlossyBigButton(
-            label = strings.playPause,
-            icon = if (isLocalPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-            gradientTop = palette.accentPrimary,
-            gradientBottom = palette.accentSecondary,
+            label = if (isTransportPlaying) strings.pauseAction else strings.playPause,
+            icon = if (isTransportPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+            gradientTop =
+              if (isTransportPlaying) palette.accentPrimary
+              else lerp(palette.cardTop, palette.accentPrimary, 0.38f),
+            gradientBottom =
+              if (isTransportPlaying) palette.accentSecondary
+              else lerp(palette.cardBottom, palette.accentSecondary, 0.24f),
+            contentColor = if (isTransportPlaying) Color.White else palette.textPrimary,
+            iconTint = if (isTransportPlaying) Color.White else palette.accentSecondary,
+            active = isTransportPlaying,
             onClick = onPlayPause,
             modifier = Modifier.weight(1.15f).fillMaxHeight(),
             testTagName = "media_play_pause_button",
@@ -702,9 +721,10 @@ fun MediaScreen(
           GlossyBigButton(
             label = strings.nextTrack,
             icon = Icons.Rounded.SkipNext,
-            gradientTop = lerp(palette.cardTop, palette.themeStep2, 0.36f),
-            gradientBottom = lerp(palette.cardBottom, palette.themeStep2, 0.22f),
+            gradientTop = lerp(palette.cardTop, palette.themeStep2, 0.34f),
+            gradientBottom = lerp(palette.cardBottom, palette.themeStep2, 0.18f),
             contentColor = palette.textPrimary,
+            iconTint = palette.themeStep2,
             onClick = onNext,
             modifier = Modifier.weight(1f).fillMaxHeight(),
             testTagName = "media_next_button",
@@ -712,9 +732,15 @@ fun MediaScreen(
           GlossyBigButton(
             label = strings.openMusicApp,
             icon = Icons.Rounded.LibraryMusic,
-            gradientTop = lerp(palette.cardTop, palette.themeStep3, 0.42f),
-            gradientBottom = lerp(palette.cardBottom, palette.themeStep4, 0.26f),
-            contentColor = palette.textPrimary,
+            gradientTop =
+              if (hasLocalTrack) palette.themeStep3
+              else lerp(palette.cardTop, palette.themeStep3, 0.36f),
+            gradientBottom =
+              if (hasLocalTrack) lerp(palette.themeStep3, palette.themeStep4, 0.45f)
+              else lerp(palette.cardBottom, palette.themeStep4, 0.20f),
+            contentColor = if (hasLocalTrack) Color.White else palette.textPrimary,
+            iconTint = if (hasLocalTrack) Color.White else palette.themeStep3,
+            active = hasLocalTrack,
             onClick = { showMusicSourceDialog = true },
             modifier = Modifier.weight(1f).fillMaxHeight(),
             testTagName = "open_music_app_button",
@@ -966,6 +992,7 @@ fun MediaScreen(
       isCallAudioActive = isCallAudioActive,
       audioDiagnostics = audioDiagnostics,
       onSelectPhilipsEq = onSelectPhilipsEq,
+      onSelectProDsp = onSelectProDsp,
       onSelectCustomSlot = onSelectCustomSlot,
       onSaveCurrentToSlot = onSaveCurrentToSlot,
       onRenameCustomSlot = onRenameCustomSlot,
@@ -1068,8 +1095,8 @@ private fun MediaToggleChip(
     } else {
       Brush.verticalGradient(
         listOf(
-          lerp(palette.cardTop, accentColor, 0.12f),
-          lerp(palette.cardBottom, accentColor, 0.06f),
+          lerp(palette.gaugeTrack, accentColor, 0.09f),
+          lerp(palette.cardBottom, accentColor, 0.04f),
         ),
       )
     }
@@ -1082,8 +1109,8 @@ private fun MediaToggleChip(
         .clip(shape)
         .background(bgBrush)
         .border(
-          width = 1.dp,
-          color = if (active) Color.White.copy(alpha = 0.55f) else accentColor.copy(alpha = 0.35f),
+          width = if (active) 1.4.dp else 1.dp,
+          color = if (active) Color.White.copy(alpha = 0.72f) else accentColor.copy(alpha = 0.28f),
           shape = shape,
         )
         .clickable(onClick = onClick)
@@ -1094,15 +1121,15 @@ private fun MediaToggleChip(
     Icon(
       imageVector = icon,
       contentDescription = label,
-      tint = if (active) Color.White else accentColor,
+      tint = if (active) Color.White else accentColor.copy(alpha = 0.85f),
       modifier = Modifier.size(15.dp),
     )
     Spacer(Modifier.width(4.dp))
     Text(
       text = label,
-      color = if (active) Color.White else palette.textPrimary,
+      color = if (active) Color.White else palette.textSecondary,
       fontSize = 10.5.sp,
-      fontWeight = FontWeight.Bold,
+      fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )
