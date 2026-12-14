@@ -3,6 +3,7 @@ package com.example.audio
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioManager
@@ -14,18 +15,25 @@ import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.telephony.TelephonyManager
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import com.example.model.AudioDiagnostics
 import com.example.model.AudioProfileMode
+import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+data class LocalAudioTrack(
+  val uri: Uri,
+  val title: String,
+)
 
 data class PhilipsEqPreset(
   val id: String,
@@ -273,6 +281,9 @@ class Tat3020AudioEngine(private val context: Context) {
   private var mediaPlayer: MediaPlayer? = null
   private var activeEffectSessionId: Int = 0
   private var sessionZeroSupported: Boolean = false
+  @Volatile private var trackQueue: List<LocalAudioTrack> = emptyList()
+  @Volatile private var currentTrackIndex: Int = -1
+  @Volatile private var externalToggleAtMs: Long = 0L
 
   private val _diagnostics = MutableStateFlow(AudioDiagnostics())
   val diagnostics: StateFlow<AudioDiagnostics> = _diagnostics.asStateFlow()
@@ -286,11 +297,8 @@ class Tat3020AudioEngine(private val context: Context) {
   private val _localTrackTitle = MutableStateFlow<String?>(null)
   val localTrackTitle: StateFlow<String?> = _localTrackTitle.asStateFlow()
 
-  private val _isLocalPlaying = MutableStateFlow(false)
-  val isLocalPlaying: StateFlow<Boolean> = _isLocalPlaying.asStateFlow()
-
-  private val _isMediaPlaying = MutableStateFlow(detectPlaybackActive())
-  val isMediaPlaying: StateFlow<Boolean> = _isMediaPlaying.asStateFlow()
+  private val _isPlaying = MutableStateFlow(detectExternalPlaybackActive())
+  val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
   // Saved Media state so active calls never corrupt user preferences
   private var lastMediaBandsMb: List<Int> = List(EqPresetsCatalog.BAND_COUNT) { 0 }
@@ -505,9 +513,107 @@ class Tat3020AudioEngine(private val context: Context) {
       .build()
   }
 
+  fun scanAudioFolderTree(treeUri: Uri): List<LocalAudioTrack> {
+    val resolver = context.contentResolver
+    runCatching {
+      resolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    val rootDocId =
+      runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return emptyList()
+    val collected = mutableListOf<LocalAudioTrack>()
+    collectAudioDocsRecursive(
+      treeUri = treeUri,
+      parentDocId = rootDocId,
+      depth = 0,
+      out = collected,
+    )
+    return collected
+  }
+
+  private fun collectAudioDocsRecursive(
+    treeUri: Uri,
+    parentDocId: String,
+    depth: Int,
+    out: MutableList<LocalAudioTrack>,
+  ) {
+    if (depth > MAX_FOLDER_DEPTH || out.size >= MAX_QUEUE_TRACKS) return
+    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+    val projection =
+      arrayOf(
+        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_MIME_TYPE,
+      )
+    val dirs = mutableListOf<String>()
+    val files = mutableListOf<LocalAudioTrack>()
+
+    runCatching {
+      context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+        val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+        val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+        while (cursor.moveToNext()) {
+          val docId = if (idCol >= 0) cursor.getString(idCol) else continue
+          val name = if (nameCol >= 0) cursor.getString(nameCol) else null
+          val mime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
+          if (docId.isNullOrBlank()) continue
+          if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+            dirs.add(docId)
+          } else if (isAudioDocument(mime, name)) {
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+            val title = name?.takeIf { it.isNotBlank() } ?: docUri.lastPathSegment ?: "Audio Track"
+            files.add(LocalAudioTrack(uri = docUri, title = title))
+          }
+        }
+      }
+    }
+
+    files.sortBy { it.title.lowercase(Locale.US) }
+    for (track in files) {
+      if (out.size >= MAX_QUEUE_TRACKS) return
+      out.add(track)
+    }
+    for (subDirId in dirs) {
+      if (out.size >= MAX_QUEUE_TRACKS) return
+      collectAudioDocsRecursive(treeUri, subDirId, depth + 1, out)
+    }
+  }
+
   fun playLocalAudioUri(uri: Uri, displayName: String? = null): Boolean {
     val resolvedName = displayName ?: queryDisplayName(uri) ?: uri.lastPathSegment ?: "Audio Track"
-    stopLocalAudio()
+    trackQueue = listOf(LocalAudioTrack(uri = uri, title = resolvedName))
+    currentTrackIndex = 0
+    return playTrackAtIndex(0)
+  }
+
+  fun playLocalQueue(tracks: List<LocalAudioTrack>): Boolean {
+    if (tracks.isEmpty()) return false
+    trackQueue = tracks.take(MAX_QUEUE_TRACKS)
+    currentTrackIndex = 0
+    return playTrackAtIndex(0)
+  }
+
+  fun hasLocalQueue(): Boolean = trackQueue.isNotEmpty()
+
+  fun nextLocalTrack(): Boolean {
+    val queue = trackQueue
+    if (queue.isEmpty()) return false
+    val nextIdx = if (currentTrackIndex + 1 < queue.size) currentTrackIndex + 1 else 0
+    return playTrackAtIndex(nextIdx)
+  }
+
+  fun prevLocalTrack(): Boolean {
+    val queue = trackQueue
+    if (queue.isEmpty()) return false
+    val prevIdx = if (currentTrackIndex - 1 >= 0) currentTrackIndex - 1 else queue.lastIndex
+    return playTrackAtIndex(prevIdx)
+  }
+
+  private fun playTrackAtIndex(index: Int): Boolean {
+    val queue = trackQueue
+    val track = queue.getOrNull(index) ?: return false
+    releaseMediaPlayerOnly()
+    currentTrackIndex = index
     return runCatching {
         val mp =
           MediaPlayer().apply {
@@ -517,18 +623,23 @@ class Tat3020AudioEngine(private val context: Context) {
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build(),
             )
-            setDataSource(context, uri)
+            setDataSource(context, track.uri)
             prepare()
             setOnCompletionListener {
-              _isLocalPlaying.value = false
-              refreshPlaybackState()
+              val nextIdx = currentTrackIndex + 1
+              if (trackQueue.isNotEmpty() && nextIdx < trackQueue.size) {
+                playTrackAtIndex(nextIdx)
+              } else {
+                _isPlaying.value = false
+                refreshPlaybackState()
+              }
             }
             start()
           }
         mediaPlayer = mp
-        _localTrackTitle.value = resolvedName
-        _isLocalPlaying.value = true
-        _isMediaPlaying.value = true
+        _localTrackTitle.value =
+          if (queue.size > 1) "${index + 1}/${queue.size} · ${track.title}" else track.title
+        _isPlaying.value = true
         // When OEM firmware blocks Session 0, attach DSP effects directly to each MediaPlayer session
         if (!sessionZeroSupported || (!_diagnostics.value.equalizerAvailable && activeEffectSessionId != mp.audioSessionId)) {
           reinitializeEffects(mp.audioSessionId)
@@ -538,50 +649,69 @@ class Tat3020AudioEngine(private val context: Context) {
         true
       }
       .getOrElse {
-        _localTrackTitle.value = null
-        _isLocalPlaying.value = false
+        _isPlaying.value = false
         refreshPlaybackState()
         false
       }
   }
 
   fun toggleLocalPlayPause(): Boolean {
-    val mp = mediaPlayer ?: return false
+    val mp = mediaPlayer
+    if (mp == null) {
+      if (trackQueue.isNotEmpty()) {
+        val idx = currentTrackIndex.coerceIn(0, trackQueue.lastIndex)
+        return playTrackAtIndex(idx)
+      }
+      return false
+    }
     return runCatching {
         if (mp.isPlaying) {
           mp.pause()
-          _isLocalPlaying.value = false
-          _isMediaPlaying.value = false
+          _isPlaying.value = false
         } else {
           mp.start()
-          _isLocalPlaying.value = true
-          _isMediaPlaying.value = true
+          _isPlaying.value = true
         }
         true
       }
       .getOrDefault(false)
   }
 
-  fun stopLocalAudio() {
+  private fun releaseMediaPlayerOnly() {
     runCatching { mediaPlayer?.stop() }
     runCatching { mediaPlayer?.release() }
     mediaPlayer = null
-    _isLocalPlaying.value = false
-    refreshPlaybackState()
+  }
+
+  fun stopLocalAudio() {
+    releaseMediaPlayerOnly()
+    trackQueue = emptyList()
+    currentTrackIndex = -1
+    _localTrackTitle.value = null
+    _isPlaying.value = detectExternalPlaybackActive()
   }
 
   fun notifyExternalPlayPauseToggle() {
-    _isMediaPlaying.value = !_isMediaPlaying.value
+    externalToggleAtMs = System.currentTimeMillis()
+    _isPlaying.value = !_isPlaying.value
   }
 
   fun refreshPlaybackState(): Boolean {
-    val active = detectPlaybackActive()
-    _isMediaPlaying.value = active
+    val mp = mediaPlayer
+    if (mp != null) {
+      val playing = runCatching { mp.isPlaying }.getOrDefault(false)
+      _isPlaying.value = playing
+      return playing
+    }
+    if (System.currentTimeMillis() - externalToggleAtMs < EXTERNAL_TOGGLE_GRACE_MS) {
+      return _isPlaying.value
+    }
+    val active = detectExternalPlaybackActive()
+    _isPlaying.value = active
     return active
   }
 
-  private fun detectPlaybackActive(): Boolean {
-    if (_isLocalPlaying.value) return true
+  private fun detectExternalPlaybackActive(): Boolean {
     if (_isCallAudioActive.value) return false
     return runCatching { audioManager.isMusicActive }.getOrDefault(false)
   }
@@ -993,9 +1123,37 @@ class Tat3020AudioEngine(private val context: Context) {
     return state != TelephonyManager.CALL_STATE_IDLE
   }
 
-  private companion object {
-    val EQ_CUTOFFS_HZ =
+  companion object {
+    private const val MAX_FOLDER_DEPTH = 4
+    private const val MAX_QUEUE_TRACKS = 400
+    private const val EXTERNAL_TOGGLE_GRACE_MS = 1_200L
+
+    private val AUDIO_EXTENSIONS =
+      setOf(
+        "mp3",
+        "m4a",
+        "aac",
+        "flac",
+        "wav",
+        "ogg",
+        "opus",
+        "wma",
+        "amr",
+        "3gp",
+        "mid",
+        "midi",
+        "aiff",
+      )
+
+    fun isAudioDocument(mimeType: String?, displayName: String?): Boolean {
+      val mime = mimeType?.lowercase(Locale.US).orEmpty()
+      if (mime.startsWith("audio/") || mime == "application/ogg") return true
+      val ext = displayName?.substringAfterLast('.', "")?.lowercase(Locale.US).orEmpty()
+      return ext in AUDIO_EXTENSIONS
+    }
+
+    private val EQ_CUTOFFS_HZ =
       floatArrayOf(45f, 90f, 180f, 355f, 710f, 1400f, 2800f, 5600f, 11200f, 20000f)
-    val MBC_CUTOFFS_HZ = floatArrayOf(250f, 3800f, 20000f)
+    private val MBC_CUTOFFS_HZ = floatArrayOf(250f, 3800f, 20000f)
   }
 }

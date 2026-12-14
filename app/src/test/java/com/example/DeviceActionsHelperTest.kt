@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.audio.Tat3020AudioEngine
 import com.example.system.DeviceActionsHelper
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -27,5 +28,16 @@ class DeviceActionsHelperTest {
     assertFalse(DeviceActionsHelper.isLikelyNonPlayerUtility("com.maxmpz.audioplayer", "Poweramp"))
     assertFalse(DeviceActionsHelper.isLikelyNonPlayerUtility("in.krosbits.musicolet", "Musicolet"))
     assertFalse(DeviceActionsHelper.isLikelyNonPlayerUtility("com.aimp.player", "AIMP"))
+  }
+
+  @Test
+  fun folderImportIdentifiesPlayableAudioFilesOnly() {
+    assertTrue(Tat3020AudioEngine.isAudioDocument("audio/mpeg", "track01.mp3"))
+    assertTrue(Tat3020AudioEngine.isAudioDocument("application/ogg", "voice.ogg"))
+    assertTrue(Tat3020AudioEngine.isAudioDocument("application/octet-stream", "lossless.flac"))
+    assertTrue(Tat3020AudioEngine.isAudioDocument(null, "podcast.m4a"))
+    assertFalse(Tat3020AudioEngine.isAudioDocument("text/plain", "notes.txt"))
+    assertFalse(Tat3020AudioEngine.isAudioDocument("image/jpeg", "cover.jpg"))
+    assertFalse(Tat3020AudioEngine.isAudioDocument("application/pdf", "manual.pdf"))
   }
 }

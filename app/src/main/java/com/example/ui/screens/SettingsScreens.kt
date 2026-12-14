@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -46,6 +48,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,6 +85,8 @@ import com.example.model.UiSkin
 import com.example.model.UserPreferences
 import com.example.system.PermissionStatusItem
 import com.example.ui.HardwareCheckReport
+import com.example.ui.HexFieldState
+import com.example.ui.TouchOverridesFeedback
 import com.example.ui.components.GlossyCard
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.LocalGlossyPalette
@@ -655,6 +660,7 @@ fun HardwareCheckScreen(
 fun AdvancedHexScreen(
   strings: AppStrings,
   prefs: UserPreferences,
+  touchOverridesFeedback: TouchOverridesFeedback,
   hexLog: List<HexLogEntry>,
   rxPacketCount: Int,
   onSaveCommands: (String, String, String, String) -> Unit,
@@ -677,11 +683,17 @@ fun AdvancedHexScreen(
   var customHex by remember { mutableStateOf("") }
   var showSavedEditor by remember { mutableStateOf(false) }
   var rxOnlyFilter by remember { mutableStateOf(false) }
+  var hidePollFilter by remember { mutableStateOf(true) }
 
   val latestRx = remember(hexLog) { hexLog.firstOrNull { it.direction == HexDirection.RX } }
   val visibleLog =
-    remember(hexLog, rxOnlyFilter) {
-      if (rxOnlyFilter) hexLog.filter { it.direction == HexDirection.RX } else hexLog
+    remember(hexLog, rxOnlyFilter, hidePollFilter) {
+      hexLog.filter { entry ->
+        val matchesDirection = !rxOnlyFilter || entry.direction == HexDirection.RX
+        val matchesPoll =
+          !hidePollFilter || !entry.note.contains("Periodic 30s poll", ignoreCase = true)
+        matchesDirection && matchesPoll
+      }
     }
 
   Column(
@@ -693,14 +705,18 @@ fun AdvancedHexScreen(
     GlossyCard(
       modifier = Modifier.fillMaxWidth(),
       cornerRadius = 16.dp,
-      onClick = { showSavedEditor = !showSavedEditor },
     ) {
       Column(
         modifier = Modifier.fillMaxWidth().padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier =
+            Modifier.fillMaxWidth()
+              .clip(RoundedCornerShape(10.dp))
+              .clickable { showSavedEditor = !showSavedEditor }
+              .padding(vertical = 4.dp)
+              .testTag("toggle_saved_hex_editor"),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -722,18 +738,22 @@ fun AdvancedHexScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            OutlinedTextField(
+            HexOverrideField(
               value = leftOnCmd,
               onValueChange = { leftOnCmd = it },
-              label = { Text(strings.advLeftTouchOnCmd, fontSize = 9.5.sp) },
-              singleLine = true,
+              label = strings.advLeftTouchOnCmd,
+              fieldState = touchOverridesFeedback.leftOn,
+              strings = strings,
+              testTagName = "hex_input_left_on",
               modifier = Modifier.weight(1f),
             )
-            OutlinedTextField(
+            HexOverrideField(
               value = leftOffCmd,
               onValueChange = { leftOffCmd = it },
-              label = { Text(strings.advLeftTouchOffCmd, fontSize = 9.5.sp) },
-              singleLine = true,
+              label = strings.advLeftTouchOffCmd,
+              fieldState = touchOverridesFeedback.leftOff,
+              strings = strings,
+              testTagName = "hex_input_left_off",
               modifier = Modifier.weight(1f),
             )
           }
@@ -741,25 +761,29 @@ fun AdvancedHexScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            OutlinedTextField(
+            HexOverrideField(
               value = rightOnCmd,
               onValueChange = { rightOnCmd = it },
-              label = { Text(strings.advRightTouchOnCmd, fontSize = 9.5.sp) },
-              singleLine = true,
+              label = strings.advRightTouchOnCmd,
+              fieldState = touchOverridesFeedback.rightOn,
+              strings = strings,
+              testTagName = "hex_input_right_on",
               modifier = Modifier.weight(1f),
             )
-            OutlinedTextField(
+            HexOverrideField(
               value = rightOffCmd,
               onValueChange = { rightOffCmd = it },
-              label = { Text(strings.advRightTouchOffCmd, fontSize = 9.5.sp) },
-              singleLine = true,
+              label = strings.advRightTouchOffCmd,
+              fieldState = touchOverridesFeedback.rightOff,
+              strings = strings,
+              testTagName = "hex_input_right_off",
               modifier = Modifier.weight(1f),
             )
           }
           Button(
             onClick = { onSaveCommands(leftOnCmd, leftOffCmd, rightOnCmd, rightOffCmd) },
-            modifier = Modifier.fillMaxWidth().height(40.dp).testTag("save_unverified_cmds_button"),
-          ) { Text(strings.save) }
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_unverified_cmds_button"),
+          ) { Text(strings.save, fontWeight = FontWeight.Bold) }
         }
       }
     }
@@ -769,6 +793,7 @@ fun AdvancedHexScreen(
         modifier = Modifier.fillMaxSize().padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
+        // Console Row 1: Title + Poll Filter Toggle + RX/ALL Toggle
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -783,13 +808,42 @@ fun AdvancedHexScreen(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
           )
-          Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Box(
+              modifier =
+                Modifier.clip(RoundedCornerShape(8.dp))
+                  .background(if (hidePollFilter) palette.accentPrimary else palette.gaugeTrack)
+                  .border(
+                    width = 1.dp,
+                    color = if (hidePollFilter) Color.White.copy(alpha = 0.45f) else palette.rimLight,
+                    shape = RoundedCornerShape(8.dp),
+                  )
+                  .clickable { hidePollFilter = !hidePollFilter }
+                  .padding(horizontal = 8.dp, vertical = 5.dp)
+                  .testTag("poll_filter_button"),
+            ) {
+              Text(
+                text = if (hidePollFilter) strings.advFilterHidePoll else strings.advFilterShowPoll,
+                color = if (hidePollFilter) Color.White else palette.textPrimary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+              )
+            }
             Box(
               modifier =
                 Modifier.clip(RoundedCornerShape(8.dp))
                   .background(if (rxOnlyFilter) palette.success else palette.gaugeTrack)
+                  .border(
+                    width = 1.dp,
+                    color = if (rxOnlyFilter) Color.White.copy(alpha = 0.45f) else palette.rimLight,
+                    shape = RoundedCornerShape(8.dp),
+                  )
                   .clickable { rxOnlyFilter = !rxOnlyFilter }
-                  .padding(horizontal = 8.dp, vertical = 4.dp)
+                  .padding(horizontal = 8.dp, vertical = 5.dp)
                   .testTag("rx_filter_button"),
             ) {
               Text(
@@ -799,22 +853,36 @@ fun AdvancedHexScreen(
                 fontWeight = FontWeight.Bold,
               )
             }
-            TextButton(
-              onClick = onQueryNow,
-              modifier = Modifier.height(32.dp).testTag("query_now_button"),
-            ) { Text(strings.advQueryNow, fontSize = 10.sp, maxLines = 1) }
-            TextButton(
-              onClick = {
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("RCSP Log", onCopyLog()))
-                onShowToast(strings.msgLogCopied)
-              },
-              modifier = Modifier.height(32.dp).testTag("copy_log_button"),
-            ) { Text(strings.advCopyLog, fontSize = 10.sp, maxLines = 1) }
-            TextButton(
-              onClick = onClearLog,
-              modifier = Modifier.height(32.dp).testTag("clear_log_button"),
-            ) { Text(strings.clear, fontSize = 10.sp, maxLines = 1) }
+          }
+        }
+
+        // Console Row 2: Query Now / Copy Log / Clear Log
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          OutlinedButton(
+            onClick = onQueryNow,
+            modifier = Modifier.weight(1f).height(36.dp).testTag("query_now_button"),
+          ) {
+            Text(strings.advQueryNow, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+          OutlinedButton(
+            onClick = {
+              val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+              cm?.setPrimaryClip(ClipData.newPlainText("RCSP Log", onCopyLog()))
+              onShowToast(strings.msgLogCopied)
+            },
+            modifier = Modifier.weight(1f).height(36.dp).testTag("copy_log_button"),
+          ) {
+            Text(strings.advCopyLog, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+          OutlinedButton(
+            onClick = onClearLog,
+            modifier = Modifier.weight(0.75f).height(36.dp).testTag("clear_log_button"),
+          ) {
+            Text(strings.clear, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
         }
 
@@ -859,14 +927,17 @@ fun AdvancedHexScreen(
             modifier = Modifier.height(48.dp).testTag("send_custom_hex_button"),
           ) { Text(strings.send) }
         }
-        Column(
+
+        LazyColumn(
           modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
           verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
           if (visibleLog.isEmpty()) {
-            Text(text = strings.advNoFrames, color = palette.textSecondary, fontSize = 11.sp)
+            item {
+              Text(text = strings.advNoFrames, color = palette.textSecondary, fontSize = 11.sp)
+            }
           } else {
-            visibleLog.take(18).forEach { entry ->
+            items(visibleLog, key = { it.id }) { entry ->
               val dirColor =
                 when (entry.direction) {
                   HexDirection.TX -> palette.accentSecondary
@@ -887,6 +958,44 @@ fun AdvancedHexScreen(
         }
       }
     }
+  }
+}
+
+@Composable
+private fun HexOverrideField(
+  value: String,
+  onValueChange: (String) -> Unit,
+  label: String,
+  fieldState: HexFieldState,
+  strings: AppStrings,
+  testTagName: String,
+  modifier: Modifier = Modifier,
+) {
+  val palette = LocalGlossyPalette.current
+  val (statusText, statusColor) =
+    when (fieldState) {
+      HexFieldState.SAVED -> strings.hexStatusSaved to palette.success
+      HexFieldState.REJECTED -> strings.hexStatusRejected to palette.danger
+      HexFieldState.DEFAULT -> strings.hexStatusDefault to palette.textSecondary
+    }
+  Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    OutlinedTextField(
+      value = value,
+      onValueChange = onValueChange,
+      label = { Text(label, fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+      isError = fieldState == HexFieldState.REJECTED,
+      singleLine = true,
+      modifier = Modifier.fillMaxWidth().testTag(testTagName),
+    )
+    Text(
+      text = statusText,
+      color = statusColor,
+      fontSize = 9.sp,
+      fontWeight = FontWeight.SemiBold,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.padding(horizontal = 4.dp),
+    )
   }
 }
 

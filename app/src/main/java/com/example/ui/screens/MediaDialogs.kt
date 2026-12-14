@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -935,6 +936,7 @@ fun MusicSourceDialog(
   strings: AppStrings,
   onChooseMusicApp: () -> Unit,
   onChooseFiles: () -> Unit,
+  onChooseFolder: () -> Unit,
   onDismiss: () -> Unit,
 ) {
   val palette = LocalGlossyPalette.current
@@ -950,7 +952,7 @@ fun MusicSourceDialog(
     ) {
       Column(
         modifier = Modifier.fillMaxWidth().padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(
           text = strings.musicChooserTitle,
@@ -959,7 +961,7 @@ fun MusicSourceDialog(
           fontSize = 18.sp,
         )
 
-        // Primary action: Pick local audio files directly via SAF (OpenDocument)
+        // Primary action 1: Pick single local audio file via SAF (OpenDocument)
         Box(
           modifier =
             Modifier.fillMaxWidth()
@@ -971,7 +973,7 @@ fun MusicSourceDialog(
                 onDismiss()
                 onChooseFiles()
               }
-              .padding(horizontal = 16.dp, vertical = 14.dp)
+              .padding(horizontal = 16.dp, vertical = 12.dp)
               .testTag("music_chooser_files_button"),
         ) {
           Row(
@@ -982,7 +984,7 @@ fun MusicSourceDialog(
               imageVector = Icons.Rounded.FolderOpen,
               contentDescription = strings.pickAudioBtn,
               tint = Color.White,
-              modifier = Modifier.size(26.dp),
+              modifier = Modifier.size(24.dp),
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -990,7 +992,7 @@ fun MusicSourceDialog(
                 text = strings.pickAudioBtn,
                 color = Color.White,
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 16.sp,
+                fontSize = 15.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -998,7 +1000,58 @@ fun MusicSourceDialog(
               Text(
                 text = strings.filesBrowseHint,
                 color = Color.White.copy(alpha = 0.88f),
-                fontSize = 11.5.sp,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+
+        // Primary action 2: Import entire audio folder via SAF (OpenDocumentTree) with auto-next queue
+        Box(
+          modifier =
+            Modifier.fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .clip(RoundedCornerShape(18.dp))
+              .background(
+                Brush.linearGradient(
+                  listOf(palette.themeStep2, palette.themeStep3),
+                ),
+              )
+              .border(1.2.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+              .clickable {
+                onDismiss()
+                onChooseFolder()
+              }
+              .padding(horizontal = 16.dp, vertical = 12.dp)
+              .testTag("music_chooser_folder_button"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.CreateNewFolder,
+              contentDescription = strings.pickFolderBtn,
+              tint = Color.White,
+              modifier = Modifier.size(24.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = strings.pickFolderBtn,
+                color = Color.White,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Spacer(Modifier.height(2.dp))
+              Text(
+                text = strings.folderBrowseHint,
+                color = Color.White.copy(alpha = 0.88f),
+                fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -1010,7 +1063,7 @@ fun MusicSourceDialog(
         Row(
           modifier =
             Modifier.fillMaxWidth()
-              .height(52.dp)
+              .height(50.dp)
               .minimumInteractiveComponentSize()
               .clip(RoundedCornerShape(16.dp))
               .background(palette.gaugeTrack)

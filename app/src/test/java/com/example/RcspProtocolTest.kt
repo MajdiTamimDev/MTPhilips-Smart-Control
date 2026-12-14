@@ -5,6 +5,7 @@ import com.example.ble.RcspStreamReassembler
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -60,5 +61,19 @@ class RcspProtocolTest {
     assertNotNull(parsed)
     val inspection = RcspProtocol.inspectFrame(parsed!!)
     assertTrue(inspection.ancResponseSeen)
+  }
+
+  @Test
+  fun `normalizeHexString strips prefixes punctuation uppercases pairs and rejects invalid input`() {
+    assertEquals(
+      "FE DC BA C0 08 00 04 01 03 01 01 EF",
+      RcspProtocol.normalizeHexString("0xfe, dc:ba-c0_08 00 04 01 03 01 01 0Xef"),
+    )
+    assertNotNull(RcspProtocol.hexToBytes("0xFE:0xDC,0xBA-0xEF"))
+    assertNull(RcspProtocol.normalizeHexString(""))
+    assertNull(RcspProtocol.normalizeHexString("   "))
+    assertNull(RcspProtocol.normalizeHexString("FED"))
+    assertNull(RcspProtocol.normalizeHexString("FE G1 BA"))
+    assertNull(RcspProtocol.hexToBytes("FE DC B"))
   }
 }

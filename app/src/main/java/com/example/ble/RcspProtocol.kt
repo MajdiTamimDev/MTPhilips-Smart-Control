@@ -113,9 +113,35 @@ object RcspProtocol {
     )
   }
 
-  fun hexToBytes(hex: String): ByteArray? {
-    val clean = hex.replace(" ", "").replace(":", "").replace("-", "").trim()
+  /**
+   * Normalizes a user-provided hex string by stripping whitespace, 0x/0X prefixes, and common
+   * separators (colons, dashes, commas, underscores, slashes, brackets), then uppercasing and
+   * formatting as space-separated hex byte pairs ("FE DC BA ...").
+   * Returns null if empty or invalid (non-hex characters or odd nibble count).
+   */
+  fun normalizeHexString(raw: String): String? {
+    val clean =
+      raw
+        .replace(Regex("(?i)0x"), "")
+        .replace(Regex("[\\s,:;._\\-/|\\\\\\[\\]()]+"), "")
+        .trim()
+        .uppercase(java.util.Locale.US)
     if (clean.isEmpty() || clean.length % 2 != 0) return null
+    for (ch in clean) {
+      if (ch !in '0'..'9' && ch !in 'A'..'F') return null
+    }
+    return buildString(clean.length + clean.length / 2) {
+      for (i in clean.indices step 2) {
+        if (i > 0) append(' ')
+        append(clean[i])
+        append(clean[i + 1])
+      }
+    }
+  }
+
+  fun hexToBytes(hex: String): ByteArray? {
+    val normalized = normalizeHexString(hex) ?: return null
+    val clean = normalized.replace(" ", "")
     val result = ByteArray(clean.length / 2)
     for (i in result.indices) {
       val hi = clean[i * 2].digitToIntOrNull(16) ?: return null

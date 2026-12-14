@@ -155,8 +155,8 @@ private fun MainAppRoot(
   val isCallAudioActive by viewModel.isCallAudioActive.collectAsStateWithLifecycle()
   val callAudioRoute by viewModel.callAudioRoute.collectAsStateWithLifecycle()
   val localTrackTitle by viewModel.localTrackTitle.collectAsStateWithLifecycle()
-  val isLocalPlaying by viewModel.isLocalPlaying.collectAsStateWithLifecycle()
   val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
+  val touchOverridesFeedback by viewModel.touchOverridesFeedback.collectAsStateWithLifecycle()
   val hardwareReport by viewModel.hardwareReport.collectAsStateWithLifecycle()
   val permissionStatuses by viewModel.permissionStatuses.collectAsStateWithLifecycle()
   val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
@@ -166,13 +166,23 @@ private fun MainAppRoot(
   val pagerState = rememberPagerState(initialPage = if (currentTab == AppTab.CALLS) 0 else 1, pageCount = { 2 })
   val coroutineScope = rememberCoroutineScope()
 
-  // Storage Access Framework (SAF) picker for local audio files without requiring broad storage permissions
+  // Storage Access Framework (SAF) picker for single local audio files without storage permissions
   val audioPickerLauncher =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
       if (uri != null) {
         viewModel.onLocalAudioPicked(uri)
+      }
+    }
+
+  // SAF folder tree picker for full folder import with auto-next queue
+  val audioFolderLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+      if (treeUri != null) {
+        viewModel.onLocalFolderPicked(treeUri)
       }
     }
 
@@ -262,6 +272,7 @@ private fun MainAppRoot(
         AdvancedHexScreen(
           strings = strings,
           prefs = prefs,
+          touchOverridesFeedback = touchOverridesFeedback,
           hexLog = hexLog,
           rxPacketCount = bleDiag.packetCount,
           onSaveCommands = viewModel::saveTouchCommands,
@@ -397,7 +408,6 @@ private fun MainAppRoot(
                   customPresets = prefs.customPresets,
                   isCallAudioActive = isCallAudioActive,
                   localTrackTitle = localTrackTitle,
-                  isLocalPlaying = isLocalPlaying,
                   isPlaying = isPlaying,
                   audioDiagnostics = audioDiag,
                   savedLocation = prefs.savedLocation,
@@ -406,6 +416,7 @@ private fun MainAppRoot(
                   onNext = viewModel::sendNextTrack,
                   onOpenMusicChooser = viewModel::openMusicApp,
                   onPickAudioFile = { audioPickerLauncher.launch(arrayOf("audio/*")) },
+                  onPickAudioFolder = { audioFolderLauncher.launch(null) },
                   onVolumeChange = viewModel::setVolumePercent,
                   onSelectPhilipsEq = viewModel::selectPhilipsEqPreset,
                   onSelectProDsp = viewModel::selectProDspPreset,

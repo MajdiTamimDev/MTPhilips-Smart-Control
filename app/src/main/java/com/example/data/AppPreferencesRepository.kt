@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.audio.EqPresetsCatalog
+import com.example.ble.RcspProtocol
 import com.example.model.AppLanguage
 import com.example.model.CustomPresetSlot
 import com.example.model.DisplayMode
@@ -121,10 +122,14 @@ class AppPreferencesRepository(private val context: Context) {
         launcherIconId = resolvedIcon,
         savedTouchOnCommand = prefs[Keys.SAVED_TOUCH_ON_CMD] ?: "",
         savedTouchOffCommand = prefs[Keys.SAVED_TOUCH_OFF_CMD] ?: "",
-        savedLeftTouchOnCmd = prefs[Keys.SAVED_LEFT_TOUCH_ON_CMD] ?: "",
-        savedLeftTouchOffCmd = prefs[Keys.SAVED_LEFT_TOUCH_OFF_CMD] ?: "",
-        savedRightTouchOnCmd = prefs[Keys.SAVED_RIGHT_TOUCH_ON_CMD] ?: "",
-        savedRightTouchOffCmd = prefs[Keys.SAVED_RIGHT_TOUCH_OFF_CMD] ?: "",
+        savedLeftTouchOnCmd =
+          prefs[Keys.SAVED_LEFT_TOUCH_ON_CMD]?.let { RcspProtocol.normalizeHexString(it) } ?: "",
+        savedLeftTouchOffCmd =
+          prefs[Keys.SAVED_LEFT_TOUCH_OFF_CMD]?.let { RcspProtocol.normalizeHexString(it) } ?: "",
+        savedRightTouchOnCmd =
+          prefs[Keys.SAVED_RIGHT_TOUCH_ON_CMD]?.let { RcspProtocol.normalizeHexString(it) } ?: "",
+        savedRightTouchOffCmd =
+          prefs[Keys.SAVED_RIGHT_TOUCH_OFF_CMD]?.let { RcspProtocol.normalizeHexString(it) } ?: "",
         touchControlsEnabled = prefs[Keys.TOUCH_CONTROLS_ENABLED] ?: true,
         leftTouchEnabled = prefs[Keys.LEFT_TOUCH_ENABLED] ?: true,
         rightTouchEnabled = prefs[Keys.RIGHT_TOUCH_ENABLED] ?: true,
@@ -179,11 +184,16 @@ class AppPreferencesRepository(private val context: Context) {
     rightTouchOn: String,
     rightTouchOff: String,
   ) {
+    val normLeftOn = if (leftTouchOn.isBlank()) "" else RcspProtocol.normalizeHexString(leftTouchOn)
+    val normLeftOff = if (leftTouchOff.isBlank()) "" else RcspProtocol.normalizeHexString(leftTouchOff)
+    val normRightOn = if (rightTouchOn.isBlank()) "" else RcspProtocol.normalizeHexString(rightTouchOn)
+    val normRightOff = if (rightTouchOff.isBlank()) "" else RcspProtocol.normalizeHexString(rightTouchOff)
+
     context.dataStore.edit {
-      it[Keys.SAVED_LEFT_TOUCH_ON_CMD] = leftTouchOn.trim()
-      it[Keys.SAVED_LEFT_TOUCH_OFF_CMD] = leftTouchOff.trim()
-      it[Keys.SAVED_RIGHT_TOUCH_ON_CMD] = rightTouchOn.trim()
-      it[Keys.SAVED_RIGHT_TOUCH_OFF_CMD] = rightTouchOff.trim()
+      if (normLeftOn != null) it[Keys.SAVED_LEFT_TOUCH_ON_CMD] = normLeftOn
+      if (normLeftOff != null) it[Keys.SAVED_LEFT_TOUCH_OFF_CMD] = normLeftOff
+      if (normRightOn != null) it[Keys.SAVED_RIGHT_TOUCH_ON_CMD] = normRightOn
+      if (normRightOff != null) it[Keys.SAVED_RIGHT_TOUCH_OFF_CMD] = normRightOff
     }
   }
 

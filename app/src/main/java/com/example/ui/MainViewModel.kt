@@ -26,6 +26,7 @@ import com.example.model.UiSkin
 import com.example.model.UserPreferences
 import com.example.system.PermissionStatusItem
 import com.example.ui.i18n.resolveStrings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -34,6 +35,20 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class HexFieldState {
+  DEFAULT,
+  SAVED,
+  REJECTED,
+}
+
+data class TouchOverridesFeedback(
+  val leftOn: HexFieldState = HexFieldState.DEFAULT,
+  val leftOff: HexFieldState = HexFieldState.DEFAULT,
+  val rightOn: HexFieldState = HexFieldState.DEFAULT,
+  val rightOff: HexFieldState = HexFieldState.DEFAULT,
+)
 
 data class HardwareCheckReport(
   val bluetoothOn: Boolean = false,
@@ -76,8 +91,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val isMicMuted: StateFlow<Boolean> = audio.isMicMuted
   val isCallAudioActive: StateFlow<Boolean> = audio.isCallAudioActive
   val localTrackTitle: StateFlow<String?> = audio.localTrackTitle
-  val isLocalPlaying: StateFlow<Boolean> = audio.isLocalPlaying
-  val isPlaying: StateFlow<Boolean> = audio.isMediaPlaying
+  val isPlaying: StateFlow<Boolean> = audio.isPlaying
 
   private val _currentTab = MutableStateFlow(AppTab.CALLS)
   val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
@@ -93,6 +107,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   private val _permissionStatuses = MutableStateFlow<List<PermissionStatusItem>>(emptyList())
   val permissionStatuses: StateFlow<List<PermissionStatusItem>> = _permissionStatuses.asStateFlow()
+
+  private val _touchOverridesFeedback = MutableStateFlow(TouchOverridesFeedback())
+  val touchOverridesFeedback: StateFlow<TouchOverridesFeedback> = _touchOverridesFeedback.asStateFlow()
 
   private data class AudioConfigSnapshot(
     val bandsMb: List<Int>,
@@ -116,6 +133,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           lastSyncedVolumePercent = p.volumePercent
           audio.setVolumePercent(p.volumePercent, updateSystemStreams = true)
         }
+
+        val currentFeedback = _touchOverridesFeedback.value
+        _touchOverridesFeedback.value =
+          TouchOverridesFeedback(
+            leftOn =
+              if (currentFeedback.leftOn == HexFieldState.REJECTED) HexFieldState.REJECTED
+              else if (p.savedLeftTouchOnCmd.isNotBlank()) HexFieldState.SAVED
+              else HexFieldState.DEFAULT,
+            leftOff =
+              if (currentFeedback.leftOff == HexFieldState.REJECTED) HexFieldState.REJECTED
+              else if (p.savedLeftTouchOffCmd.isNotBlank()) HexFieldState.SAVED
+              else HexFieldState.DEFAULT,
+            rightOn =
+              if (currentFeedback.rightOn == HexFieldState.REJECTED) HexFieldState.REJECTED
+              else if (p.savedRightTouchOnCmd.isNotBlank()) HexFieldState.SAVED
+              else HexFieldState.DEFAULT,
+            rightOff =
+              if (currentFeedback.rightOff == HexFieldState.REJECTED) HexFieldState.REJECTED
+              else if (p.savedRightTouchOffCmd.isNotBlank()) HexFieldState.SAVED
+              else HexFieldState.DEFAULT,
+          )
 
         val config =
           AudioConfigSnapshot(
@@ -242,11 +280,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun sendPrevTrack() {
-    actions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+  fun onLocalFolderPicked(treeUri: Uri) {
     viewModelScope.launch {
-      delay(250L)
-      audio.refreshPlaybackState()
+      val tracks = withContext(Dispatchers.IO) { audio.scanAudioFolderTree(treeUri) }
+      if (tracks.isEmpty()) {
+        showToast(currentStrings().msgFolderEmpty)
+      } else if (audio.playLocalQueue(tracks)) {
+        showToast(String.format(currentStrings().msgFolderImportedCount, tracks.size))
+        refreshHardwareCheck(reinitAudio = false)
+      } else {
+        showToast(currentStrings().msgAppNotFound)
+      }
+    }
+  }
+
+  fun sendPrevTrack() {
+    if (!audio.prevLocalTrack()) {
+      actions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+      viewModelScope.launch {
+        delay(250L)
+        audio.refreshPlaybackState()
+      }
     }
   }
 
@@ -262,10 +316,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun sendNextTrack() {
-    actions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
-    viewModelScope.launch {
-      delay(250L)
-      audio.refreshPlaybackState()
+    if (!audio.nextLocalTrack()) {
+      actions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+      viewModelScope.launch {
+        delay(250L)
+        audio.refreshPlaybackState()
+      }
     }
   }
 
@@ -517,16 +573,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       return
     }
     val p = preferences.value
-    val customHex = if (enabled) p.savedLeftTouchOnCmd else p.savedLeftTouchOffCmd
-    val usingCustom = customHex.isNotBlank()
-    val hexToSend =
-      if (usingCustom) customHex
-      else if (enabled) RcspProtocol.DEFAULT_LEFT_TOUCH_ON_HEX
-      else RcspProtocol.DEFAULT_LEFT_TOUCH_OFF_HEX
+    val rawCustom = if (enabled) p.savedLeftTouchOnCmd else p.savedLeftTouchOffCmd
+    val normalizedCustom =
+      if (rawCustom.isNotBlank()) RcspProtocol.normalizeHexString(rawCustom) else null
+    if (rawCustom.isNotBlank() && normalizedCustom == null) {
+      showToast(s.msgInvalidHex)
+      return
+    }
 
-    val label = "${s.leftTouchLabel} ${if (enabled) s.on else s.off}"
-    val sourceNote = if (usingCustom) "Custom Hex" else "Default RCSP"
-    if (ble.sendHexCommand(hexToSend, "Left Touch -> $enabled [$sourceNote]")) {
+    val usingCustom = normalizedCustom != null
+    val hexToSend =
+      normalizedCustom
+        ?: if (enabled) RcspProtocol.DEFAULT_LEFT_TOUCH_ON_HEX
+        else RcspProtocol.DEFAULT_LEFT_TOUCH_OFF_HEX
+
+    val stateLabel = if (enabled) s.on else s.off
+    val label = "${s.leftTouchLabel} $stateLabel"
+    val sourceTag = if (usingCustom) "[Custom Hex]" else "[Default]"
+    if (ble.sendHexCommand(hexToSend, "Left Touch ${if (enabled) "ON" else "OFF"} $sourceTag")) {
       viewModelScope.launch { prefsRepo.setLeftTouchEnabled(enabled) }
       val msgTemplate = if (usingCustom) s.msgTouchSentCustom else s.msgTouchSentDefault
       showToast(String.format(msgTemplate, label))
@@ -542,16 +606,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       return
     }
     val p = preferences.value
-    val customHex = if (enabled) p.savedRightTouchOnCmd else p.savedRightTouchOffCmd
-    val usingCustom = customHex.isNotBlank()
-    val hexToSend =
-      if (usingCustom) customHex
-      else if (enabled) RcspProtocol.DEFAULT_RIGHT_TOUCH_ON_HEX
-      else RcspProtocol.DEFAULT_RIGHT_TOUCH_OFF_HEX
+    val rawCustom = if (enabled) p.savedRightTouchOnCmd else p.savedRightTouchOffCmd
+    val normalizedCustom =
+      if (rawCustom.isNotBlank()) RcspProtocol.normalizeHexString(rawCustom) else null
+    if (rawCustom.isNotBlank() && normalizedCustom == null) {
+      showToast(s.msgInvalidHex)
+      return
+    }
 
-    val label = "${s.rightTouchLabel} ${if (enabled) s.on else s.off}"
-    val sourceNote = if (usingCustom) "Custom Hex" else "Default RCSP"
-    if (ble.sendHexCommand(hexToSend, "Right Touch -> $enabled [$sourceNote]")) {
+    val usingCustom = normalizedCustom != null
+    val hexToSend =
+      normalizedCustom
+        ?: if (enabled) RcspProtocol.DEFAULT_RIGHT_TOUCH_ON_HEX
+        else RcspProtocol.DEFAULT_RIGHT_TOUCH_OFF_HEX
+
+    val stateLabel = if (enabled) s.on else s.off
+    val label = "${s.rightTouchLabel} $stateLabel"
+    val sourceTag = if (usingCustom) "[Custom Hex]" else "[Default]"
+    if (ble.sendHexCommand(hexToSend, "Right Touch ${if (enabled) "ON" else "OFF"} $sourceTag")) {
       viewModelScope.launch { prefsRepo.setRightTouchEnabled(enabled) }
       val msgTemplate = if (usingCustom) s.msgTouchSentCustom else s.msgTouchSentDefault
       showToast(String.format(msgTemplate, label))
@@ -567,23 +639,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       return
     }
     val p = preferences.value
-    val leftHex =
-      (if (enabled) p.savedLeftTouchOnCmd else p.savedLeftTouchOffCmd).ifBlank {
-        if (enabled) RcspProtocol.DEFAULT_LEFT_TOUCH_ON_HEX else RcspProtocol.DEFAULT_LEFT_TOUCH_OFF_HEX
-      }
-    val rightHex =
-      (if (enabled) p.savedRightTouchOnCmd else p.savedRightTouchOffCmd).ifBlank {
-        if (enabled) RcspProtocol.DEFAULT_RIGHT_TOUCH_ON_HEX else RcspProtocol.DEFAULT_RIGHT_TOUCH_OFF_HEX
-      }
-    val usingCustom =
-      if (enabled) p.savedLeftTouchOnCmd.isNotBlank() || p.savedRightTouchOnCmd.isNotBlank()
-      else p.savedLeftTouchOffCmd.isNotBlank() || p.savedRightTouchOffCmd.isNotBlank()
+    val rawLeft = if (enabled) p.savedLeftTouchOnCmd else p.savedLeftTouchOffCmd
+    val rawRight = if (enabled) p.savedRightTouchOnCmd else p.savedRightTouchOffCmd
+    val normLeft = if (rawLeft.isNotBlank()) RcspProtocol.normalizeHexString(rawLeft) else null
+    val normRight = if (rawRight.isNotBlank()) RcspProtocol.normalizeHexString(rawRight) else null
+    if ((rawLeft.isNotBlank() && normLeft == null) || (rawRight.isNotBlank() && normRight == null)) {
+      showToast(s.msgInvalidHex)
+      return
+    }
 
-    val okLeft = ble.sendHexCommand(leftHex, "Master Left Touch -> $enabled")
-    val okRight = ble.sendHexCommand(rightHex, "Master Right Touch -> $enabled")
+    val leftHex =
+      normLeft
+        ?: if (enabled) RcspProtocol.DEFAULT_LEFT_TOUCH_ON_HEX
+        else RcspProtocol.DEFAULT_LEFT_TOUCH_OFF_HEX
+    val rightHex =
+      normRight
+        ?: if (enabled) RcspProtocol.DEFAULT_RIGHT_TOUCH_ON_HEX
+        else RcspProtocol.DEFAULT_RIGHT_TOUCH_OFF_HEX
+
+    val stateEn = if (enabled) "ON" else "OFF"
+    val leftTag = if (normLeft != null) "[Custom Hex]" else "[Default]"
+    val rightTag = if (normRight != null) "[Custom Hex]" else "[Default]"
+    val okLeft = ble.sendHexCommand(leftHex, "Master Left Touch $stateEn $leftTag")
+    val okRight = ble.sendHexCommand(rightHex, "Master Right Touch $stateEn $rightTag")
     if (okLeft && okRight) {
       viewModelScope.launch { prefsRepo.setTouchControlsEnabled(enabled) }
       val label = "${s.masterTouchLabel} ${if (enabled) s.on else s.off}"
+      val usingCustom = normLeft != null || normRight != null
       val msgTemplate = if (usingCustom) s.msgTouchSentCustom else s.msgTouchSentDefault
       showToast(String.format(msgTemplate, label))
     } else {
@@ -597,19 +679,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     rightOnHex: String,
     rightOffHex: String,
   ) {
-    val inputs = listOf(leftOnHex, leftOffHex, rightOnHex, rightOffHex).filter { it.isNotBlank() }
-    if (inputs.any { RcspProtocol.hexToBytes(it) == null }) {
-      showToast(currentStrings().msgInvalidHex)
-      return
+    val s = currentStrings()
+    val rejectedNames = mutableListOf<String>()
+    val p = preferences.value
+
+    fun evaluate(raw: String, fallbackSaved: String, label: String): Pair<String, HexFieldState> {
+      if (raw.isBlank()) return "" to HexFieldState.DEFAULT
+      val norm = RcspProtocol.normalizeHexString(raw)
+      return if (norm != null) {
+        norm to HexFieldState.SAVED
+      } else {
+        rejectedNames.add(label)
+        fallbackSaved to HexFieldState.REJECTED
+      }
     }
+
+    val (savedLOn, stateLOn) = evaluate(leftOnHex, p.savedLeftTouchOnCmd, s.advLeftTouchOnCmd)
+    val (savedLOff, stateLOff) = evaluate(leftOffHex, p.savedLeftTouchOffCmd, s.advLeftTouchOffCmd)
+    val (savedROn, stateROn) = evaluate(rightOnHex, p.savedRightTouchOnCmd, s.advRightTouchOnCmd)
+    val (savedROff, stateROff) = evaluate(rightOffHex, p.savedRightTouchOffCmd, s.advRightTouchOffCmd)
+
+    _touchOverridesFeedback.value =
+      TouchOverridesFeedback(
+        leftOn = stateLOn,
+        leftOff = stateLOff,
+        rightOn = stateROn,
+        rightOff = stateROff,
+      )
+
     viewModelScope.launch {
-      prefsRepo.setSavedTouchCommands(leftOnHex, leftOffHex, rightOnHex, rightOffHex)
-      showToast(currentStrings().msgCommandsSaved)
+      prefsRepo.setSavedTouchCommands(savedLOn, savedLOff, savedROn, savedROff)
+      if (rejectedNames.isEmpty()) {
+        showToast(s.msgCommandsSaved)
+      } else {
+        showToast(String.format(s.msgCommandsPartialError, rejectedNames.joinToString(", ")))
+      }
     }
   }
 
   fun sendCustomHex(hex: String) {
-    if (RcspProtocol.hexToBytes(hex) == null) {
+    val normalized = RcspProtocol.normalizeHexString(hex)
+    if (normalized == null) {
       showToast(currentStrings().msgInvalidHex)
       return
     }
@@ -617,7 +727,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       showToast(currentStrings().notConnectedWarning)
       return
     }
-    ble.sendHexCommand(hex, "Manual hex injection")
+    ble.sendHexCommand(normalized, "Manual hex injection")
   }
 
   fun queryNow() {

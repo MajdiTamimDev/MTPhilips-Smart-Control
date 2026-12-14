@@ -547,7 +547,6 @@ fun MediaScreen(
   customPresets: List<CustomPresetSlot>,
   isCallAudioActive: Boolean,
   localTrackTitle: String?,
-  isLocalPlaying: Boolean,
   isPlaying: Boolean,
   audioDiagnostics: AudioDiagnostics,
   savedLocation: SavedLocation?,
@@ -556,6 +555,7 @@ fun MediaScreen(
   onNext: () -> Unit,
   onOpenMusicChooser: () -> Unit,
   onPickAudioFile: () -> Unit,
+  onPickAudioFolder: () -> Unit,
   onVolumeChange: (Int) -> Unit,
   onSelectPhilipsEq: (Int) -> Unit,
   onSelectProDsp: (Int) -> Unit,
@@ -579,7 +579,7 @@ fun MediaScreen(
 ) {
   val palette = LocalGlossyPalette.current
   val isConnected = connectionState == BleConnectionState.CONNECTED
-  val isTransportPlaying = isPlaying || isLocalPlaying
+  val isTransportPlaying = isPlaying
   var showEqDialog by remember { mutableStateOf(false) }
   var showFindDialog by remember { mutableStateOf(false) }
   var showMusicSourceDialog by remember { mutableStateOf(false) }
@@ -978,6 +978,7 @@ fun MediaScreen(
       strings = strings,
       onChooseMusicApp = onOpenMusicChooser,
       onChooseFiles = onPickAudioFile,
+      onChooseFolder = onPickAudioFolder,
       onDismiss = { showMusicSourceDialog = false },
     )
   }
