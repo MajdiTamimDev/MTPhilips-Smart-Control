@@ -155,7 +155,8 @@ private fun MainAppRoot(
   val isCallAudioActive by viewModel.isCallAudioActive.collectAsStateWithLifecycle()
   val callAudioRoute by viewModel.callAudioRoute.collectAsStateWithLifecycle()
   val localTrackTitle by viewModel.localTrackTitle.collectAsStateWithLifecycle()
-  val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
+  val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+  val installedMediaApps by viewModel.installedMediaApps.collectAsStateWithLifecycle()
   val touchOverridesFeedback by viewModel.touchOverridesFeedback.collectAsStateWithLifecycle()
   val hardwareReport by viewModel.hardwareReport.collectAsStateWithLifecycle()
   val permissionStatuses by viewModel.permissionStatuses.collectAsStateWithLifecycle()
@@ -408,13 +409,16 @@ private fun MainAppRoot(
                   customPresets = prefs.customPresets,
                   isCallAudioActive = isCallAudioActive,
                   localTrackTitle = localTrackTitle,
-                  isPlaying = isPlaying,
+                  playbackState = playbackState,
+                  installedMediaApps = installedMediaApps,
                   audioDiagnostics = audioDiag,
                   savedLocation = prefs.savedLocation,
                   onPrev = viewModel::sendPrevTrack,
                   onPlayPause = viewModel::sendPlayPause,
                   onNext = viewModel::sendNextTrack,
                   onOpenMusicChooser = viewModel::openMusicApp,
+                  onRefreshMediaApps = viewModel::refreshInstalledMediaApps,
+                  onSelectMediaApp = viewModel::launchMediaApp,
                   onPickAudioFile = { audioPickerLauncher.launch(arrayOf("audio/*")) },
                   onPickAudioFolder = { audioFolderLauncher.launch(null) },
                   onVolumeChange = viewModel::setVolumePercent,

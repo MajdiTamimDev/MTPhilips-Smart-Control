@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,14 +19,19 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -37,6 +43,7 @@ import androidx.compose.material.icons.rounded.LocationSearching
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,6 +57,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,9 +71,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -76,11 +86,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.graphics.drawable.toBitmap
 import com.example.audio.EqPresetsCatalog
 import com.example.model.AudioDiagnostics
 import com.example.model.BleConnectionState
 import com.example.model.CustomPresetSlot
 import com.example.model.SavedLocation
+import com.example.system.InstalledMediaApp
 import com.example.ui.components.GlossyCard
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.LocalGlossyPalette
@@ -934,6 +946,7 @@ fun FindEarbudsDialog(
 @Composable
 fun MusicSourceDialog(
   strings: AppStrings,
+  installedMediaAppsCount: Int,
   onChooseMusicApp: () -> Unit,
   onChooseFiles: () -> Unit,
   onChooseFolder: () -> Unit,
@@ -1059,43 +1072,271 @@ fun MusicSourceDialog(
           }
         }
 
-        // Secondary action: Installed music players chooser
-        Row(
+        // Dedicated action 3: All Installed Media Apps (full in-app launcher beyond restricted system chooser)
+        Box(
           modifier =
             Modifier.fillMaxWidth()
-              .height(50.dp)
               .minimumInteractiveComponentSize()
-              .clip(RoundedCornerShape(16.dp))
-              .background(palette.gaugeTrack)
-              .border(1.dp, palette.rimLight, RoundedCornerShape(16.dp))
+              .clip(RoundedCornerShape(18.dp))
+              .background(
+                Brush.linearGradient(
+                  listOf(
+                    lerp(palette.cardTop, palette.themeStep1, 0.34f),
+                    lerp(palette.cardBottom, palette.themeStep2, 0.24f),
+                  ),
+                ),
+              )
+              .border(1.2.dp, palette.accentSecondary.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
               .clickable {
                 onDismiss()
                 onChooseMusicApp()
               }
-              .padding(horizontal = 16.dp)
+              .padding(horizontal = 16.dp, vertical = 12.dp)
               .testTag("music_chooser_apps_button"),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.Center,
         ) {
-          Icon(
-            imageVector = Icons.Rounded.LibraryMusic,
-            contentDescription = strings.chooseAppBtn,
-            tint = palette.accentSecondary,
-            modifier = Modifier.size(20.dp),
-          )
-          Spacer(Modifier.width(8.dp))
-          Text(
-            text = strings.chooseAppBtn,
-            color = palette.textPrimary,
-            fontWeight = FontWeight.Bold,
-            fontSize = 14.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.LibraryMusic,
+              contentDescription = strings.chooseAppBtn,
+              tint = palette.accentSecondary,
+              modifier = Modifier.size(24.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Text(
+                  text = strings.chooseAppBtn,
+                  color = palette.textPrimary,
+                  fontWeight = FontWeight.ExtraBold,
+                  fontSize = 15.sp,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                if (installedMediaAppsCount > 0) {
+                  Box(
+                    modifier =
+                      Modifier.clip(RoundedCornerShape(8.dp))
+                        .background(palette.accentPrimary.copy(alpha = 0.24f))
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                  ) {
+                    Text(
+                      text = "$installedMediaAppsCount",
+                      color = palette.accentSecondary,
+                      fontSize = 10.5.sp,
+                      fontWeight = FontWeight.ExtraBold,
+                    )
+                  }
+                }
+              }
+              Spacer(Modifier.height(2.dp))
+              Text(
+                text = strings.allMediaAppsFallbackHint,
+                color = palette.textSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
         }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
           TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text(strings.close) }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun AllMediaAppsDialog(
+  strings: AppStrings,
+  apps: List<InstalledMediaApp>,
+  onRefresh: () -> Unit,
+  onSelectApp: (InstalledMediaApp) -> Unit,
+  onOpenSystemChooser: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val palette = LocalGlossyPalette.current
+  val context = LocalContext.current
+  val pm = remember(context) { context.packageManager }
+
+  LaunchedEffect(Unit) { onRefresh() }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    GlossyCard(
+      modifier = Modifier.fillMaxWidth(0.92f).windowInsetsPadding(WindowInsets.safeDrawing),
+      cornerRadius = 26.dp,
+      testTagName = "all_media_apps_dialog",
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+            Icon(
+              imageVector = Icons.Rounded.Apps,
+              contentDescription = strings.allMediaAppsTitle,
+              tint = palette.accentSecondary,
+              modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Column {
+              Text(
+                text = strings.allMediaAppsTitle,
+                color = palette.textPrimary,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 17.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = String.format(strings.allMediaAppsHint, apps.size),
+                color = palette.textSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+          IconButton(
+            onClick = onRefresh,
+            modifier = Modifier.size(48.dp).testTag("all_media_apps_refresh"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Refresh,
+              contentDescription = strings.hwRecheck,
+              tint = palette.accentSecondary,
+            )
+          }
+        }
+
+        if (apps.isEmpty()) {
+          Box(
+            modifier =
+              Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(palette.gaugeTrack)
+                .border(1.dp, palette.rimLight, RoundedCornerShape(16.dp))
+                .padding(18.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = strings.allMediaAppsEmpty,
+              color = palette.textSecondary,
+              fontSize = 13.sp,
+              textAlign = TextAlign.Center,
+            )
+          }
+        } else {
+          LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            items(apps, key = { it.packageName }) { app ->
+              val iconBitmap =
+                remember(app.packageName) {
+                  runCatching { pm.getApplicationIcon(app.packageName).toBitmap(96, 96).asImageBitmap() }
+                    .getOrNull()
+                }
+              Row(
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Brush.verticalGradient(listOf(palette.cardTop, palette.cardBottom)))
+                    .border(1.dp, palette.rimLight, RoundedCornerShape(16.dp))
+                    .clickable {
+                      onDismiss()
+                      onSelectApp(app)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("media_app_item_${app.packageName}"),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                if (iconBitmap != null) {
+                  Image(
+                    bitmap = iconBitmap,
+                    contentDescription = app.label,
+                    modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)),
+                  )
+                } else {
+                  Box(
+                    modifier =
+                      Modifier.size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.accentPrimary.copy(alpha = 0.20f)),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.LibraryMusic,
+                      contentDescription = app.label,
+                      tint = palette.accentSecondary,
+                      modifier = Modifier.size(20.dp),
+                    )
+                  }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = app.label,
+                    color = palette.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = app.packageName,
+                    color = palette.textSecondary,
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                  contentDescription = app.label,
+                  tint = palette.accentSecondary,
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+            }
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          OutlinedButton(
+            onClick = {
+              onDismiss()
+              onOpenSystemChooser()
+            },
+            modifier = Modifier.height(48.dp).testTag("all_media_apps_system_chooser"),
+          ) {
+            Text(strings.systemChooserBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+          TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) {
+            Text(strings.close)
+          }
         }
       }
     }

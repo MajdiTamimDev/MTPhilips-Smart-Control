@@ -14,6 +14,12 @@ enum class CallAudioRoute { BLUETOOTH, EARPIECE, SPEAKER }
 
 enum class AudioProfileMode { MEDIA, CALLS }
 
+enum class PlaybackVisualState {
+  IDLE,
+  PLAYING,
+  PAUSED,
+}
+
 enum class BleConnectionState {
   DISCONNECTED,
   SCANNING,

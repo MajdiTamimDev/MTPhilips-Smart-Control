@@ -30,6 +30,12 @@ data class PermissionStatusItem(
   val granted: Boolean,
 )
 
+data class InstalledMediaApp(
+  val packageName: String,
+  val label: String,
+  val launchIntent: Intent,
+)
+
 class DeviceActionsHelper(private val context: Context) {
 
   private val audioManager: AudioManager?
@@ -243,79 +249,115 @@ class DeviceActionsHelper(private val context: Context) {
     }
   }
 
-  fun openMusicAppChooser(chooserTitle: String): Boolean {
+  fun queryInstalledMediaApps(): List<InstalledMediaApp> {
     val pm = context.packageManager
-    val candidateIntents = mutableListOf<Intent>()
-    val seenPackages = mutableSetOf<String>()
+    val discovered = linkedMapOf<String, InstalledMediaApp>()
 
-    fun addMusicPackage(pkg: String, fallbackActivityClass: String? = null, baseIntent: Intent? = null) {
-      if (pkg == context.packageName) return
-      if (!seenPackages.add(pkg)) return
+    fun tryAddPackage(pkg: String, preferredLabel: String? = null, filterUtilities: Boolean = true) {
+      if (pkg.isBlank() || pkg == context.packageName) return
+      if (pkg in discovered) return
 
-      val launchIntent = resolveLaunchComponentIntent(pm, pkg)
-      if (launchIntent != null) {
-        candidateIntents.add(launchIntent)
-        return
-      }
+      val appLabel =
+        preferredLabel?.takeIf { it.isNotBlank() }
+          ?: runCatching {
+              val info = pm.getApplicationInfo(pkg, 0)
+              pm.getApplicationLabel(info).toString()
+            }
+            .getOrNull()
+          ?: pkg
 
-      if (fallbackActivityClass != null && baseIntent != null) {
-        candidateIntents.add(
-          Intent(baseIntent).apply {
-            component = ComponentName(pkg, fallbackActivityClass)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-          },
+      if (filterUtilities && isLikelyNonPlayerUtility(pkg, appLabel)) return
+
+      val launchIntent = resolveLaunchComponentIntent(pm, pkg) ?: return
+      discovered[pkg] =
+        InstalledMediaApp(
+          packageName = pkg,
+          label = appLabel.trim(),
+          launchIntent = launchIntent,
         )
-      }
     }
 
-    fun collectFromQuery(queryIntent: Intent, filterUtilities: Boolean) {
+    fun collectActivities(queryIntent: Intent, filterUtilities: Boolean = true) {
       val resolved = runCatching { pm.queryIntentActivities(queryIntent, 0) }.getOrDefault(emptyList())
       for (info in resolved) {
         val actInfo = info.activityInfo ?: continue
         val pkg = actInfo.packageName ?: continue
-        if (pkg == context.packageName) continue
-        if (pkg in seenPackages) continue
-
-        if (filterUtilities) {
-          val label = runCatching { info.loadLabel(pm).toString() }.getOrNull().orEmpty()
-          if (isLikelyNonPlayerUtility(pkg, label)) {
-            continue
-          }
-        }
-        addMusicPackage(pkg, actInfo.name, queryIntent)
+        val label =
+          runCatching {
+              actInfo.applicationInfo?.let { pm.getApplicationLabel(it).toString() }
+                ?: info.loadLabel(pm).toString()
+            }
+            .getOrNull()
+        tryAddPackage(pkg, label, filterUtilities)
       }
     }
 
-    // 1. Standard dedicated music player intents
-    collectFromQuery(
-      Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC),
-      filterUtilities = true,
-    )
-    collectFromQuery(
-      Intent(MediaStore.INTENT_ACTION_MUSIC_PLAYER),
-      filterUtilities = true,
-    )
-    collectFromQuery(
-      Intent("android.intent.action.MUSIC_PLAYER"),
-      filterUtilities = true,
-    )
-
-    // 2. Installed known music & streaming apps declared in <queries> (Android 11+ / One UI)
-    for (knownPkg in KNOWN_MUSIC_PACKAGES) {
-      if (knownPkg in seenPackages) continue
-      val pkgQuery =
-        Intent(Intent.ACTION_MAIN)
-          .addCategory(Intent.CATEGORY_LAUNCHER)
-          .setPackage(knownPkg)
-      collectFromQuery(pkgQuery, filterUtilities = false)
+    fun collectServices(action: String) {
+      val resolved =
+        runCatching { pm.queryIntentServices(Intent(action), 0) }.getOrDefault(emptyList())
+      for (info in resolved) {
+        val svcInfo = info.serviceInfo ?: continue
+        val pkg = svcInfo.packageName ?: continue
+        val label =
+          runCatching { svcInfo.applicationInfo?.let { pm.getApplicationLabel(it).toString() } }
+            .getOrNull()
+        tryAddPackage(pkg, label, filterUtilities = true)
+      }
     }
 
-    // 3. Other genuine audio players declaring ACTION_VIEW audio/* (strictly excluding Termux, AudioLab, editors, recorders, file managers)
-    collectFromQuery(
-      Intent(Intent.ACTION_VIEW).setType("audio/*"),
-      filterUtilities = true,
-    )
+    fun collectReceivers(action: String) {
+      val resolved =
+        runCatching { pm.queryBroadcastReceivers(Intent(action), 0) }.getOrDefault(emptyList())
+      for (info in resolved) {
+        val actInfo = info.activityInfo ?: continue
+        val pkg = actInfo.packageName ?: continue
+        val label =
+          runCatching { actInfo.applicationInfo?.let { pm.getApplicationLabel(it).toString() } }
+            .getOrNull()
+        tryAddPackage(pkg, label, filterUtilities = true)
+      }
+    }
 
+    // 1. Dedicated Music Player category & standard player actions
+    collectActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC))
+    collectActivities(Intent(MediaStore.INTENT_ACTION_MUSIC_PLAYER))
+    collectActivities(Intent("android.intent.action.MUSIC_PLAYER"))
+    collectActivities(Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH))
+
+    // 2. Modern Android MediaBrowserService / Media3 Session apps (all Bluetooth-ready media players)
+    collectServices("android.media.browse.MediaBrowserService")
+    collectServices("androidx.media3.session.MediaSessionService")
+    collectServices("androidx.media3.session.MediaLibraryService")
+
+    // 3. Hardware media-button / Bluetooth AVRCP receivers
+    collectReceivers(Intent.ACTION_MEDIA_BUTTON)
+
+    // 4. Known media & music packages declared in <queries>
+    for (knownPkg in KNOWN_MUSIC_PACKAGES) {
+      tryAddPackage(knownPkg, preferredLabel = null, filterUtilities = false)
+    }
+
+    // 5. Audio & cross-format media viewers (excluding file managers, editors, galleries, & browsers)
+    collectActivities(Intent(Intent.ACTION_VIEW).setType("audio/*"))
+    collectActivities(Intent(Intent.ACTION_VIEW).setType("video/*"))
+
+    return discovered.values.sortedWith(
+      compareBy<InstalledMediaApp> { it.label.lowercase(Locale.US) }
+        .thenBy { it.packageName.lowercase(Locale.US) },
+    )
+  }
+
+  fun launchMediaApp(app: InstalledMediaApp): Boolean {
+    val intent =
+      Intent(app.launchIntent).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+      }
+    return runCatching { context.startActivity(intent); true }.getOrDefault(false)
+  }
+
+  fun openMusicAppChooser(chooserTitle: String): Boolean {
+    val apps = queryInstalledMediaApps()
+    val candidateIntents = apps.map { it.launchIntent }
     val primaryTarget = candidateIntents.firstOrNull() ?: return false
     val chooser =
       Intent.createChooser(primaryTarget, chooserTitle).apply {
@@ -433,7 +475,9 @@ class DeviceActionsHelper(private val context: Context) {
     val KNOWN_MUSIC_PACKAGES: List<String> =
       listOf(
         "com.sec.android.app.music",
+        "com.samsung.android.videolist",
         "com.spotify.music",
+        "com.spotify.lite",
         "com.google.android.apps.youtube.music",
         "com.apple.android.music",
         "com.amazon.mp3",
@@ -452,6 +496,7 @@ class DeviceActionsHelper(private val context: Context) {
         "com.dywx.larkplayer",
         "com.miui.player",
         "com.oppo.music",
+        "com.heytap.music",
         "com.sonyericsson.music",
         "com.foobar2000.foobar2000",
         "com.neutroncode.mp",
@@ -467,6 +512,32 @@ class DeviceActionsHelper(private val context: Context) {
         "com.plexapp.android",
         "tunein.player",
         "com.google.android.music",
+        "com.audiomack",
+        "com.afmobi.boomplayer",
+        "com.jio.media.jiobeats",
+        "com.gaana",
+        "com.bsbportal.music",
+        "com.mxtech.videoplayer.ad",
+        "com.mxtech.videoplayer.pro",
+        "com.kmplayer",
+        "com.hiby.music",
+        "com.fiio.music",
+        "com.ventismedia.android.mediamonkey",
+        "gonemad.gmmp",
+        "another.music.player",
+        "com.tbig.playerpro",
+        "com.jrtstudio.AnotherMusicPlayer",
+        "com.kabouzeid.gramophone",
+        "com.moriafly.salt.music",
+        "app.symfonik.music.player",
+        "com.n7mobile.nplayer",
+        "com.itunestoppodcastplayer.app",
+        "au.com.shiftyjelly.pocketcasts",
+        "de.danoeh.antennapod",
+        "com.audible.application",
+        "fm.castbox.audiobook.radio.podcast",
+        "com.bambuna.podcastaddict",
+        "com.shazam.android",
       )
 
     private val EXCLUDED_PACKAGE_TOKENS =
@@ -484,6 +555,7 @@ class DeviceActionsHelper(private val context: Context) {
         "soundrecorder",
         "audiorecorder",
         "myfiles",
+        "nbu.files",
         "documentsui",
         "filemanager",
         "solidexplorer",
@@ -495,7 +567,10 @@ class DeviceActionsHelper(private val context: Context) {
         "viber",
         "bluetooth",
         "chrome",
-        "browser",
+        "firefox",
+        "gallery",
+        "photos",
+        "camera",
         "packageinstaller",
       )
 
@@ -510,12 +585,16 @@ class DeviceActionsHelper(private val context: Context) {
         "sound recorder",
         "voice recorder",
         "my files",
+        "files by google",
         "file manager",
+        "gallery",
+        "camera",
       )
 
     fun isLikelyNonPlayerUtility(packageName: String, appLabel: String = ""): Boolean {
       val pkgLower = packageName.lowercase(Locale.US)
       if (pkgLower in KNOWN_MUSIC_PACKAGES) return false
+      if (pkgLower == "com.android.browser" || pkgLower.endsWith(".browser")) return true
       if (EXCLUDED_PACKAGE_TOKENS.any { token -> pkgLower.contains(token) }) {
         return true
       }

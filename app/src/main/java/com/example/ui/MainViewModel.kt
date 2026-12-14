@@ -18,12 +18,14 @@ import com.example.model.BleDiagnostics
 import com.example.model.CallAudioRoute
 import com.example.model.DisplayMode
 import com.example.model.HexLogEntry
+import com.example.model.PlaybackVisualState
 import com.example.model.RefreshRateOption
 import com.example.model.SavedLocation
 import com.example.model.ThemePreset
 import com.example.model.TransportType
 import com.example.model.UiSkin
 import com.example.model.UserPreferences
+import com.example.system.InstalledMediaApp
 import com.example.system.PermissionStatusItem
 import com.example.ui.i18n.resolveStrings
 import kotlinx.coroutines.Dispatchers
@@ -91,7 +93,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val isMicMuted: StateFlow<Boolean> = audio.isMicMuted
   val isCallAudioActive: StateFlow<Boolean> = audio.isCallAudioActive
   val localTrackTitle: StateFlow<String?> = audio.localTrackTitle
-  val isPlaying: StateFlow<Boolean> = audio.isPlaying
+  val playbackState: StateFlow<PlaybackVisualState> = audio.playbackState
 
   private val _currentTab = MutableStateFlow(AppTab.CALLS)
   val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
@@ -111,6 +113,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private val _touchOverridesFeedback = MutableStateFlow(TouchOverridesFeedback())
   val touchOverridesFeedback: StateFlow<TouchOverridesFeedback> = _touchOverridesFeedback.asStateFlow()
 
+  private val _installedMediaApps = MutableStateFlow<List<InstalledMediaApp>>(emptyList())
+  val installedMediaApps: StateFlow<List<InstalledMediaApp>> = _installedMediaApps.asStateFlow()
+
   private data class AudioConfigSnapshot(
     val bandsMb: List<Int>,
     val presetIndex: Int,
@@ -125,6 +130,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   init {
     refreshHardwareCheck(reinitAudio = true)
+    refreshInstalledMediaApps()
     // Apply persisted volume only on initial load or actual volume changes; never reset streams on EQ edits
     viewModelScope.launch {
       prefsRepo.preferencesFlow.collect { p ->
@@ -305,11 +311,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun sendPlayPause() {
-    if (!audio.toggleLocalPlayPause()) {
+    val hadLocal = audio.hasLocalQueue()
+    audio.togglePlayPauseOrExternal {
       actions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-      audio.notifyExternalPlayPauseToggle()
+    }
+    if (!hadLocal) {
       viewModelScope.launch {
-        delay(350L)
+        delay(250L)
+        audio.refreshPlaybackState()
+        delay(450L)
         audio.refreshPlaybackState()
       }
     }
@@ -322,6 +332,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         delay(250L)
         audio.refreshPlaybackState()
       }
+    }
+  }
+
+  fun refreshInstalledMediaApps() {
+    viewModelScope.launch {
+      val apps = withContext(Dispatchers.IO) { actions.queryInstalledMediaApps() }
+      _installedMediaApps.value = apps
+    }
+  }
+
+  fun launchMediaApp(mediaApp: InstalledMediaApp) {
+    if (actions.launchMediaApp(mediaApp)) {
+      audio.onExternalPlayerLaunched()
+      showToast(String.format(currentStrings().msgMediaAppLaunched, mediaApp.label))
+    } else {
+      showToast(currentStrings().msgNoMusicAppFound)
     }
   }
 

@@ -15,6 +15,9 @@ class DeviceActionsHelperTest {
     assertTrue(DeviceActionsHelper.isLikelyNonPlayerUtility("com.hitrolab.audioeditor", "AudioLab"))
     assertTrue(DeviceActionsHelper.isLikelyNonPlayerUtility("com.example.someapp", "AudioLab Editor"))
     assertTrue(DeviceActionsHelper.isLikelyNonPlayerUtility("com.sec.android.app.myfiles", "My Files"))
+    assertTrue(DeviceActionsHelper.isLikelyNonPlayerUtility("com.google.android.apps.nbu.files", "Files by Google"))
+    assertTrue(DeviceActionsHelper.isLikelyNonPlayerUtility("com.android.browser", "Browser"))
+    assertTrue(DeviceActionsHelper.isLikelyNonPlayerUtility("org.mozilla.firefox", "Firefox"))
     assertTrue(DeviceActionsHelper.isLikelyNonPlayerUtility("com.sec.android.app.voicenote", "Voice Recorder"))
     assertTrue(DeviceActionsHelper.isLikelyNonPlayerUtility("com.whatsapp", "WhatsApp"))
   }
@@ -28,6 +31,8 @@ class DeviceActionsHelperTest {
     assertFalse(DeviceActionsHelper.isLikelyNonPlayerUtility("com.maxmpz.audioplayer", "Poweramp"))
     assertFalse(DeviceActionsHelper.isLikelyNonPlayerUtility("in.krosbits.musicolet", "Musicolet"))
     assertFalse(DeviceActionsHelper.isLikelyNonPlayerUtility("com.aimp.player", "AIMP"))
+    assertFalse(DeviceActionsHelper.isLikelyNonPlayerUtility("com.jetappfactory.jetaudioplus", "jetAudio+"))
+    assertFalse(DeviceActionsHelper.isLikelyNonPlayerUtility("com.mxtech.videoplayer.ad", "MX Player"))
   }
 
   @Test

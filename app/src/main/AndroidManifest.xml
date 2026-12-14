@@ -36,7 +36,7 @@
         android:required="false" />
 
     <queries>
-        <!-- Standard music player & audio intents -->
+        <!-- Standard music & media player discovery intents (Play-policy compliant) -->
         <intent>
             <action android:name="android.intent.action.MUSIC_PLAYER" />
         </intent>
@@ -46,6 +46,21 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.APP_MUSIC" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+        </intent>
+        <intent>
+            <action android:name="android.media.browse.MediaBrowserService" />
+        </intent>
+        <intent>
+            <action android:name="androidx.media3.session.MediaSessionService" />
+        </intent>
+        <intent>
+            <action android:name="androidx.media3.session.MediaLibraryService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MEDIA_BUTTON" />
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -63,10 +78,56 @@
                 android:mimeType="audio/*"
                 android:scheme="file" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data
+                android:mimeType="audio/*"
+                android:scheme="http" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data
+                android:mimeType="audio/*"
+                android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="audio/mpeg" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="audio/mp4" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="audio/flac" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="audio/ogg" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/ogg" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="audio/wav" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="audio/aac" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="video/*" />
+        </intent>
 
         <!-- Common music & media player packages for Android 11+ / One UI visibility -->
         <package android:name="com.sec.android.app.music" />
+        <package android:name="com.samsung.android.videolist" />
         <package android:name="com.spotify.music" />
+        <package android:name="com.spotify.lite" />
         <package android:name="com.google.android.apps.youtube.music" />
         <package android:name="com.apple.android.music" />
         <package android:name="com.amazon.mp3" />
@@ -85,6 +146,7 @@
         <package android:name="com.dywx.larkplayer" />
         <package android:name="com.miui.player" />
         <package android:name="com.oppo.music" />
+        <package android:name="com.heytap.music" />
         <package android:name="com.sonyericsson.music" />
         <package android:name="com.foobar2000.foobar2000" />
         <package android:name="com.neutroncode.mp" />
@@ -100,6 +162,32 @@
         <package android:name="com.plexapp.android" />
         <package android:name="tunein.player" />
         <package android:name="com.google.android.music" />
+        <package android:name="com.audiomack" />
+        <package android:name="com.afmobi.boomplayer" />
+        <package android:name="com.jio.media.jiobeats" />
+        <package android:name="com.gaana" />
+        <package android:name="com.bsbportal.music" />
+        <package android:name="com.mxtech.videoplayer.ad" />
+        <package android:name="com.mxtech.videoplayer.pro" />
+        <package android:name="com.kmplayer" />
+        <package android:name="com.hiby.music" />
+        <package android:name="com.fiio.music" />
+        <package android:name="com.ventismedia.android.mediamonkey" />
+        <package android:name="gonemad.gmmp" />
+        <package android:name="another.music.player" />
+        <package android:name="com.tbig.playerpro" />
+        <package android:name="com.jrtstudio.AnotherMusicPlayer" />
+        <package android:name="com.kabouzeid.gramophone" />
+        <package android:name="com.moriafly.salt.music" />
+        <package android:name="app.symfonik.music.player" />
+        <package android:name="com.n7mobile.nplayer" />
+        <package android:name="com.itunestoppodcastplayer.app" />
+        <package android:name="au.com.shiftyjelly.pocketcasts" />
+        <package android:name="de.danoeh.antennapod" />
+        <package android:name="com.audible.application" />
+        <package android:name="fm.castbox.audiobook.radio.podcast" />
+        <package android:name="com.bambuna.podcastaddict" />
+        <package android:name="com.shazam.android" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="geo" />

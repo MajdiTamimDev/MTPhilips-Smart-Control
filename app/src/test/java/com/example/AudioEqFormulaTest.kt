@@ -2,7 +2,9 @@ package com.example
 
 import com.example.audio.AudioEqFormula
 import com.example.audio.EqPresetsCatalog
+import com.example.audio.PlaybackStateTracker
 import com.example.model.AudioProfileMode
+import com.example.model.PlaybackVisualState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -157,5 +159,60 @@ class AudioEqFormulaTest {
     assertEquals(600, migrated[0])
     assertEquals(400, migrated[9])
     assertTrue(migrated.all { it in -1200..1200 })
+  }
+
+  @Test
+  fun `playback state tracker enforces idle blue playing green paused red without bounce-back`() {
+    val tracker = PlaybackStateTracker()
+    assertEquals(PlaybackVisualState.IDLE, tracker.state)
+
+    // Single transient external blip must NOT flicker IDLE -> PLAYING
+    assertEquals(
+      PlaybackVisualState.IDLE,
+      tracker.poll(hasLocalPlayer = false, localIsPlaying = false, externalMusicActive = true, isCallActive = false, nowMs = 1_000L),
+    )
+    assertEquals(
+      PlaybackVisualState.IDLE,
+      tracker.poll(hasLocalPlayer = false, localIsPlaying = false, externalMusicActive = false, isCallActive = false, nowMs = 2_000L),
+    )
+
+    // Dead external Play tap when nothing responds stays IDLE (no flicker)
+    assertEquals(PlaybackVisualState.IDLE, tracker.onExternalButtonPressed(nowMs = 3_000L))
+    assertEquals(
+      PlaybackVisualState.IDLE,
+      tracker.poll(hasLocalPlayer = false, localIsPlaying = false, externalMusicActive = false, isCallActive = false, nowMs = 3_500L),
+    )
+
+    // Active local track transitions IDLE -> PLAYING -> PAUSED -> PLAYING -> IDLE
+    assertEquals(PlaybackVisualState.PLAYING, tracker.onLocalStarted())
+    assertEquals(PlaybackVisualState.PAUSED, tracker.onLocalPaused())
+    assertEquals(
+      PlaybackVisualState.PAUSED,
+      tracker.poll(hasLocalPlayer = true, localIsPlaying = false, externalMusicActive = true, isCallActive = false, nowMs = 4_000L),
+    )
+    assertEquals(PlaybackVisualState.PLAYING, tracker.onLocalResumed())
+    assertEquals(PlaybackVisualState.IDLE, tracker.onLocalCompleted())
+
+    // External playback starts (2 active polls) -> PAUSED via user press ignores tail decay for 5s
+    assertEquals(
+      PlaybackVisualState.IDLE,
+      tracker.poll(hasLocalPlayer = false, localIsPlaying = false, externalMusicActive = true, isCallActive = false, nowMs = 10_000L),
+    )
+    assertEquals(
+      PlaybackVisualState.PLAYING,
+      tracker.poll(hasLocalPlayer = false, localIsPlaying = false, externalMusicActive = true, isCallActive = false, nowMs = 11_000L),
+    )
+    assertEquals(PlaybackVisualState.PAUSED, tracker.onExternalButtonPressed(nowMs = 12_000L))
+    // Stale OS isMusicActive == true during pause lock window does NOT bounce back to PLAYING
+    assertEquals(
+      PlaybackVisualState.PAUSED,
+      tracker.poll(hasLocalPlayer = false, localIsPlaying = false, externalMusicActive = true, isCallActive = false, nowMs = 13_000L),
+    )
+    assertEquals(
+      PlaybackVisualState.PAUSED,
+      tracker.poll(hasLocalPlayer = false, localIsPlaying = false, externalMusicActive = true, isCallActive = false, nowMs = 15_000L),
+    )
+    // Resume from PAUSED moves cleanly to PLAYING with grace window
+    assertEquals(PlaybackVisualState.PLAYING, tracker.onExternalButtonPressed(nowMs = 16_000L))
   }
 }

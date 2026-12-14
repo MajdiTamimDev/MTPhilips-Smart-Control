@@ -22,6 +22,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import com.example.model.AudioDiagnostics
 import com.example.model.AudioProfileMode
+import com.example.model.PlaybackVisualState
 import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -263,6 +264,168 @@ object AudioEqFormula {
   }
 }
 
+/**
+ * Deterministic single-source-of-truth state tracker for the Play/Stop/Pause control.
+ * - IDLE: light-blue Play icon (no active/paused session or after queue completion / stop)
+ * - PLAYING: green Play icon (active local MediaPlayer or confirmed external audio playback)
+ * - PAUSED: red Stop square icon (user explicitly pressed pause/stop; protected from OS audio tail bounce)
+ */
+class PlaybackStateTracker {
+  var state: PlaybackVisualState = PlaybackVisualState.IDLE
+    private set
+
+  private var pauseLockUntilMs: Long = 0L
+  private var resumeGraceUntilMs: Long = 0L
+  private var playConfirmUntilMs: Long = 0L
+  private var consecutiveActivePolls: Int = 0
+  private var consecutiveInactivePolls: Int = 0
+
+  fun onLocalStarted(): PlaybackVisualState {
+    clearExternalTimers()
+    state = PlaybackVisualState.PLAYING
+    return state
+  }
+
+  fun onLocalPaused(): PlaybackVisualState {
+    clearExternalTimers()
+    state = PlaybackVisualState.PAUSED
+    return state
+  }
+
+  fun onLocalResumed(): PlaybackVisualState {
+    clearExternalTimers()
+    state = PlaybackVisualState.PLAYING
+    return state
+  }
+
+  fun onLocalCompleted(): PlaybackVisualState {
+    clearExternalTimers()
+    state = PlaybackVisualState.IDLE
+    return state
+  }
+
+  fun onLocalStopped(): PlaybackVisualState {
+    clearExternalTimers()
+    state = PlaybackVisualState.IDLE
+    return state
+  }
+
+  fun onExternalPlayerLaunched(nowMs: Long = System.currentTimeMillis()): PlaybackVisualState {
+    clearExternalTimers()
+    state = PlaybackVisualState.IDLE
+    // Ignore stale isMusicActive right after switching players; wait for confirmed active playback
+    pauseLockUntilMs = nowMs + 800L
+    return state
+  }
+
+  fun onExternalButtonPressed(nowMs: Long = System.currentTimeMillis()): PlaybackVisualState {
+    when (state) {
+      PlaybackVisualState.PLAYING -> {
+        state = PlaybackVisualState.PAUSED
+        pauseLockUntilMs = nowMs + PAUSE_LOCK_MS
+        resumeGraceUntilMs = 0L
+        playConfirmUntilMs = 0L
+        consecutiveActivePolls = 0
+        consecutiveInactivePolls = 0
+      }
+      PlaybackVisualState.PAUSED -> {
+        state = PlaybackVisualState.PLAYING
+        resumeGraceUntilMs = nowMs + RESUME_GRACE_MS
+        pauseLockUntilMs = 0L
+        playConfirmUntilMs = 0L
+        consecutiveActivePolls = 0
+        consecutiveInactivePolls = 0
+      }
+      PlaybackVisualState.IDLE -> {
+        // Stay IDLE (light blue) until external session confirms playback so dead taps never flicker
+        playConfirmUntilMs = nowMs + PLAY_CONFIRM_WINDOW_MS
+        pauseLockUntilMs = 0L
+        resumeGraceUntilMs = 0L
+        consecutiveActivePolls = 0
+        consecutiveInactivePolls = 0
+      }
+    }
+    return state
+  }
+
+  fun poll(
+    hasLocalPlayer: Boolean,
+    localIsPlaying: Boolean,
+    externalMusicActive: Boolean,
+    isCallActive: Boolean,
+    nowMs: Long = System.currentTimeMillis(),
+  ): PlaybackVisualState {
+    if (hasLocalPlayer) {
+      clearExternalTimers()
+      state =
+        if (localIsPlaying) {
+          PlaybackVisualState.PLAYING
+        } else if (state == PlaybackVisualState.IDLE) {
+          PlaybackVisualState.IDLE
+        } else {
+          PlaybackVisualState.PAUSED
+        }
+      return state
+    }
+
+    if (isCallActive) {
+      clearExternalTimers()
+      state = PlaybackVisualState.IDLE
+      return state
+    }
+
+    if (externalMusicActive) {
+      consecutiveActivePolls++
+      consecutiveInactivePolls = 0
+    } else {
+      consecutiveInactivePolls++
+      consecutiveActivePolls = 0
+    }
+
+    when (state) {
+      PlaybackVisualState.IDLE -> {
+        val confirmActive = nowMs <= playConfirmUntilMs && externalMusicActive
+        val passiveActive = nowMs > pauseLockUntilMs && consecutiveActivePolls >= 2
+        if (confirmActive || passiveActive) {
+          state = PlaybackVisualState.PLAYING
+          playConfirmUntilMs = 0L
+          consecutiveActivePolls = 0
+        }
+      }
+      PlaybackVisualState.PLAYING -> {
+        val inResumeGrace = nowMs <= resumeGraceUntilMs
+        if (!inResumeGrace && consecutiveInactivePolls >= 2) {
+          state = PlaybackVisualState.IDLE
+          consecutiveInactivePolls = 0
+        }
+      }
+      PlaybackVisualState.PAUSED -> {
+        // Lock out Android audio tail decay after Pause/Stop; only clear PAUSED if external player
+        // unmistakably resumes continuously well after lock window expires
+        if (nowMs > pauseLockUntilMs && consecutiveActivePolls >= 3) {
+          state = PlaybackVisualState.PLAYING
+          consecutiveActivePolls = 0
+        }
+      }
+    }
+    return state
+  }
+
+  private fun clearExternalTimers() {
+    pauseLockUntilMs = 0L
+    resumeGraceUntilMs = 0L
+    playConfirmUntilMs = 0L
+    consecutiveActivePolls = 0
+    consecutiveInactivePolls = 0
+  }
+
+  companion object {
+    const val PAUSE_LOCK_MS = 5_000L
+    const val RESUME_GRACE_MS = 3_500L
+    const val PLAY_CONFIRM_WINDOW_MS = 2_500L
+  }
+}
+
 class Tat3020AudioEngine(private val context: Context) {
   private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
   private val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
@@ -283,7 +446,7 @@ class Tat3020AudioEngine(private val context: Context) {
   private var sessionZeroSupported: Boolean = false
   @Volatile private var trackQueue: List<LocalAudioTrack> = emptyList()
   @Volatile private var currentTrackIndex: Int = -1
-  @Volatile private var externalToggleAtMs: Long = 0L
+  private val playbackTracker = PlaybackStateTracker()
 
   private val _diagnostics = MutableStateFlow(AudioDiagnostics())
   val diagnostics: StateFlow<AudioDiagnostics> = _diagnostics.asStateFlow()
@@ -297,8 +460,8 @@ class Tat3020AudioEngine(private val context: Context) {
   private val _localTrackTitle = MutableStateFlow<String?>(null)
   val localTrackTitle: StateFlow<String?> = _localTrackTitle.asStateFlow()
 
-  private val _isPlaying = MutableStateFlow(detectExternalPlaybackActive())
-  val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+  private val _playbackState = MutableStateFlow(PlaybackVisualState.IDLE)
+  val playbackState: StateFlow<PlaybackVisualState> = _playbackState.asStateFlow()
 
   // Saved Media state so active calls never corrupt user preferences
   private var lastMediaBandsMb: List<Int> = List(EqPresetsCatalog.BAND_COUNT) { 0 }
@@ -625,21 +788,21 @@ class Tat3020AudioEngine(private val context: Context) {
             )
             setDataSource(context, track.uri)
             prepare()
-            setOnCompletionListener {
-              val nextIdx = currentTrackIndex + 1
-              if (trackQueue.isNotEmpty() && nextIdx < trackQueue.size) {
-                playTrackAtIndex(nextIdx)
-              } else {
-                _isPlaying.value = false
-                refreshPlaybackState()
+              setOnCompletionListener {
+                val nextIdx = currentTrackIndex + 1
+                if (trackQueue.isNotEmpty() && nextIdx < trackQueue.size) {
+                  playTrackAtIndex(nextIdx)
+                } else {
+                  releaseMediaPlayerOnly()
+                  _playbackState.value = playbackTracker.onLocalCompleted()
+                }
               }
+              start()
             }
-            start()
-          }
         mediaPlayer = mp
         _localTrackTitle.value =
           if (queue.size > 1) "${index + 1}/${queue.size} · ${track.title}" else track.title
-        _isPlaying.value = true
+        _playbackState.value = playbackTracker.onLocalStarted()
         // When OEM firmware blocks Session 0, attach DSP effects directly to each MediaPlayer session
         if (!sessionZeroSupported || (!_diagnostics.value.equalizerAvailable && activeEffectSessionId != mp.audioSessionId)) {
           reinitializeEffects(mp.audioSessionId)
@@ -649,8 +812,8 @@ class Tat3020AudioEngine(private val context: Context) {
         true
       }
       .getOrElse {
-        _isPlaying.value = false
-        refreshPlaybackState()
+        releaseMediaPlayerOnly()
+        _playbackState.value = playbackTracker.onLocalStopped()
         false
       }
   }
@@ -667,14 +830,24 @@ class Tat3020AudioEngine(private val context: Context) {
     return runCatching {
         if (mp.isPlaying) {
           mp.pause()
-          _isPlaying.value = false
+          _playbackState.value = playbackTracker.onLocalPaused()
         } else {
           mp.start()
-          _isPlaying.value = true
+          _playbackState.value = playbackTracker.onLocalResumed()
         }
         true
       }
       .getOrDefault(false)
+  }
+
+  fun togglePlayPauseOrExternal(dispatchExternalKey: () -> Unit): PlaybackVisualState {
+    if (toggleLocalPlayPause()) {
+      return _playbackState.value
+    }
+    dispatchExternalKey()
+    val next = playbackTracker.onExternalButtonPressed(System.currentTimeMillis())
+    _playbackState.value = next
+    return next
   }
 
   private fun releaseMediaPlayerOnly() {
@@ -688,27 +861,30 @@ class Tat3020AudioEngine(private val context: Context) {
     trackQueue = emptyList()
     currentTrackIndex = -1
     _localTrackTitle.value = null
-    _isPlaying.value = detectExternalPlaybackActive()
+    _playbackState.value = playbackTracker.onLocalStopped()
   }
 
-  fun notifyExternalPlayPauseToggle() {
-    externalToggleAtMs = System.currentTimeMillis()
-    _isPlaying.value = !_isPlaying.value
+  fun onExternalPlayerLaunched() {
+    releaseMediaPlayerOnly()
+    trackQueue = emptyList()
+    currentTrackIndex = -1
+    _localTrackTitle.value = null
+    _playbackState.value = playbackTracker.onExternalPlayerLaunched(System.currentTimeMillis())
   }
 
-  fun refreshPlaybackState(): Boolean {
+  fun refreshPlaybackState(): PlaybackVisualState {
     val mp = mediaPlayer
-    if (mp != null) {
-      val playing = runCatching { mp.isPlaying }.getOrDefault(false)
-      _isPlaying.value = playing
-      return playing
-    }
-    if (System.currentTimeMillis() - externalToggleAtMs < EXTERNAL_TOGGLE_GRACE_MS) {
-      return _isPlaying.value
-    }
-    val active = detectExternalPlaybackActive()
-    _isPlaying.value = active
-    return active
+    val localPlaying = mp != null && runCatching { mp.isPlaying }.getOrDefault(false)
+    val next =
+      playbackTracker.poll(
+        hasLocalPlayer = mp != null,
+        localIsPlaying = localPlaying,
+        externalMusicActive = detectExternalPlaybackActive(),
+        isCallActive = _isCallAudioActive.value,
+        nowMs = System.currentTimeMillis(),
+      )
+    _playbackState.value = next
+    return next
   }
 
   private fun detectExternalPlaybackActive(): Boolean {
@@ -1126,7 +1302,6 @@ class Tat3020AudioEngine(private val context: Context) {
   companion object {
     private const val MAX_FOLDER_DEPTH = 4
     private const val MAX_QUEUE_TRACKS = 400
-    private const val EXTERNAL_TOGGLE_GRACE_MS = 1_200L
 
     private val AUDIO_EXTENSIONS =
       setOf(

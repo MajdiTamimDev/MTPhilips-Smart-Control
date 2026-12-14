@@ -36,13 +36,13 @@ import androidx.compose.material.icons.rounded.LocationSearching
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SpatialAudio
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
@@ -79,9 +79,11 @@ import com.example.model.AudioDiagnostics
 import com.example.model.BleConnectionState
 import com.example.model.CallAudioRoute
 import com.example.model.CustomPresetSlot
+import com.example.model.PlaybackVisualState
 import com.example.model.SavedLocation
 import com.example.model.TransportType
 import com.example.model.UiSkin
+import com.example.system.InstalledMediaApp
 import com.example.ui.components.AnimatedAudioVisualizer
 import com.example.ui.components.GlossyBigButton
 import com.example.ui.components.GlossyCard
@@ -547,13 +549,16 @@ fun MediaScreen(
   customPresets: List<CustomPresetSlot>,
   isCallAudioActive: Boolean,
   localTrackTitle: String?,
-  isPlaying: Boolean,
+  playbackState: PlaybackVisualState,
+  installedMediaApps: List<InstalledMediaApp>,
   audioDiagnostics: AudioDiagnostics,
   savedLocation: SavedLocation?,
   onPrev: () -> Unit,
   onPlayPause: () -> Unit,
   onNext: () -> Unit,
   onOpenMusicChooser: () -> Unit,
+  onRefreshMediaApps: () -> Unit,
+  onSelectMediaApp: (InstalledMediaApp) -> Unit,
   onPickAudioFile: () -> Unit,
   onPickAudioFolder: () -> Unit,
   onVolumeChange: (Int) -> Unit,
@@ -579,10 +584,11 @@ fun MediaScreen(
 ) {
   val palette = LocalGlossyPalette.current
   val isConnected = connectionState == BleConnectionState.CONNECTED
-  val isTransportPlaying = isPlaying
+  val isTransportPlaying = playbackState == PlaybackVisualState.PLAYING
   var showEqDialog by remember { mutableStateOf(false) }
   var showFindDialog by remember { mutableStateOf(false) }
   var showMusicSourceDialog by remember { mutableStateOf(false) }
+  var showAllMediaAppsDialog by remember { mutableStateOf(false) }
 
   val proDspRange =
     EqPresetsCatalog.PRO_DSP_OFFSET until
@@ -702,18 +708,35 @@ fun MediaScreen(
             modifier = Modifier.weight(1f).fillMaxHeight(),
             testTagName = "media_prev_button",
           )
+          val playButtonLabel =
+            when (playbackState) {
+              PlaybackVisualState.IDLE -> strings.playPause
+              PlaybackVisualState.PLAYING -> strings.playPause
+              PlaybackVisualState.PAUSED -> strings.stopPauseAction
+            }
+          val playButtonIcon =
+            when (playbackState) {
+              PlaybackVisualState.IDLE -> Icons.Rounded.PlayArrow
+              PlaybackVisualState.PLAYING -> Icons.Rounded.PlayArrow
+              PlaybackVisualState.PAUSED -> Icons.Rounded.Stop
+            }
+          val (playTopColor, playBottomColor) =
+            when (playbackState) {
+              // Before playback / idle: strict Light Blue Play button
+              PlaybackVisualState.IDLE -> Color(0xFF38BDF8) to Color(0xFF0284C7)
+              // Actively playing: strict Green Play button
+              PlaybackVisualState.PLAYING -> Color(0xFF22C55E) to Color(0xFF15803D)
+              // Stopped / paused by user: strict Red Stop square button
+              PlaybackVisualState.PAUSED -> Color(0xFFEF4444) to Color(0xFFB91C1C)
+            }
           GlossyBigButton(
-            label = if (isTransportPlaying) strings.pauseAction else strings.playPause,
-            icon = if (isTransportPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-            gradientTop =
-              if (isTransportPlaying) palette.accentPrimary
-              else lerp(palette.cardTop, palette.accentPrimary, 0.38f),
-            gradientBottom =
-              if (isTransportPlaying) palette.accentSecondary
-              else lerp(palette.cardBottom, palette.accentSecondary, 0.24f),
-            contentColor = if (isTransportPlaying) Color.White else palette.textPrimary,
-            iconTint = if (isTransportPlaying) Color.White else palette.accentSecondary,
-            active = isTransportPlaying,
+            label = playButtonLabel,
+            icon = playButtonIcon,
+            gradientTop = playTopColor,
+            gradientBottom = playBottomColor,
+            contentColor = Color.White,
+            iconTint = Color.White,
+            active = playbackState != PlaybackVisualState.IDLE,
             onClick = onPlayPause,
             modifier = Modifier.weight(1.15f).fillMaxHeight(),
             testTagName = "media_play_pause_button",
@@ -976,10 +999,22 @@ fun MediaScreen(
   if (showMusicSourceDialog) {
     MusicSourceDialog(
       strings = strings,
-      onChooseMusicApp = onOpenMusicChooser,
+      installedMediaAppsCount = installedMediaApps.size,
+      onChooseMusicApp = { showAllMediaAppsDialog = true },
       onChooseFiles = onPickAudioFile,
       onChooseFolder = onPickAudioFolder,
       onDismiss = { showMusicSourceDialog = false },
+    )
+  }
+
+  if (showAllMediaAppsDialog) {
+    AllMediaAppsDialog(
+      strings = strings,
+      apps = installedMediaApps,
+      onRefresh = onRefreshMediaApps,
+      onSelectApp = onSelectMediaApp,
+      onOpenSystemChooser = onOpenMusicChooser,
+      onDismiss = { showAllMediaAppsDialog = false },
     )
   }
 
