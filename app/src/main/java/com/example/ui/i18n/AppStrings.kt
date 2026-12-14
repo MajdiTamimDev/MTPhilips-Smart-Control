@@ -79,6 +79,9 @@ data class AppStrings(
   val danceBlockedCallNote: String,
   val globalEqUnavailableNote: String,
   val bassBoostLabel: String,
+  val bassBoostHoldHint: String,
+  val bassBoostLastAppliedFmt: String,
+  val okAction: String,
   // Touch & Find Earbuds
   val touchSectionTitle: String,
   val leftTouchLabel: String,
@@ -267,6 +270,9 @@ private val EnglishStrings =
     globalEqUnavailableNote =
       "Session-0 audio effects were restricted by this Android/One UI build.",
     bassBoostLabel = "Bass Boost",
+    bassBoostHoldHint = "Hold to type",
+    bassBoostLastAppliedFmt = "Last applied: %d",
+    okAction = "OK",
     touchSectionTitle = "Earbud Touch Controls",
     leftTouchLabel = "Left Earbud Touch",
     rightTouchLabel = "Right Earbud Touch",
@@ -448,6 +454,9 @@ private val ArabicStrings =
     globalEqUnavailableNote =
       "حظر نظام أندرويد / One UI مؤثرات الصوت العامة (Session 0) على هذا الجهاز.",
     bassBoostLabel = "تعزيز الجهير",
+    bassBoostHoldHint = "اضغط مطولاً للإدخال",
+    bassBoostLastAppliedFmt = "آخر قيمة مفعّلة: %d",
+    okAction = "موافق",
     touchSectionTitle = "التحكم بلمس السماعتين",
     leftTouchLabel = "لمس السماعة اليسرى",
     rightTouchLabel = "لمس السماعة اليمنى",

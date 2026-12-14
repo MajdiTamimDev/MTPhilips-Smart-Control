@@ -7,11 +7,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -27,13 +30,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -52,6 +60,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -59,13 +68,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -73,12 +86,19 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -253,6 +273,7 @@ fun EqualizerDialog(
   var renameSlotIndex by remember { mutableIntStateOf(-1) }
   val activeSlotIndex = if (eqPresetIndex in 6..11) eqPresetIndex - 6 else 0
   val normalizedBands = remember(eqBandsMb) { EqPresetsCatalog.normalizeTenBands(eqBandsMb) }
+  val dialogScrollState = rememberScrollState()
 
   Dialog(
     onDismissRequest = onDismiss,
@@ -263,7 +284,10 @@ fun EqualizerDialog(
       cornerRadius = 24.dp,
     ) {
       Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        modifier =
+          Modifier.fillMaxWidth()
+            .verticalScroll(dialogScrollState)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
       ) {
         // Header row: Title + 10-Band DSP badge + Profile indicator
@@ -346,7 +370,7 @@ fun EqualizerDialog(
               Box(
                 modifier =
                   Modifier.weight(1f)
-                    .height(29.dp)
+                    .height(27.dp)
                     .clip(RoundedCornerShape(9.dp))
                     .background(
                       when {
@@ -400,7 +424,7 @@ fun EqualizerDialog(
               Box(
                 modifier =
                   Modifier.weight(1f)
-                    .height(29.dp)
+                    .height(27.dp)
                     .clip(RoundedCornerShape(9.dp))
                     .background(
                       when {
@@ -495,7 +519,7 @@ fun EqualizerDialog(
               Row(
                 modifier =
                   Modifier.weight(1f)
-                    .height(29.dp)
+                    .height(27.dp)
                     .clip(RoundedCornerShape(9.dp))
                     .background(if (selected) palette.accentSecondary else palette.gaugeTrack)
                     .border(
@@ -538,28 +562,16 @@ fun EqualizerDialog(
           onSetBand = onSetEqBand,
         )
 
-        // 5. Bass Boost 0 - 1000
-        Row(
-          modifier = Modifier.fillMaxWidth().height(26.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = "${strings.bassBoostLabel} (${if (isCallAudioActive) 0 else bassBoost})",
-            color = if (isCallAudioActive) palette.textSecondary else palette.textPrimary,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.width(108.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Slider(
-            value = bassBoost.toFloat(),
-            onValueChange = { onSetBassBoost(it.toInt()) },
-            valueRange = 0f..1000f,
-            enabled = !isCallAudioActive,
-            modifier = Modifier.weight(1f),
-          )
-        }
+        // 5. Graduated Bass Boost (0 - 1000) with Long-Press Inline Numeric Input + OK
+        GraduatedBassBoostControl(
+          strings = strings,
+          bassBoost = bassBoost,
+          isCallAudioActive = isCallAudioActive,
+          onInlineEditorOpened = {
+            dialogScrollState.animateScrollTo(dialogScrollState.maxValue)
+          },
+          onSetBassBoost = onSetBassBoost,
+        )
 
         // Bottom actions
         Row(
@@ -569,9 +581,9 @@ fun EqualizerDialog(
         ) {
           OutlinedButton(
             onClick = onResetEq,
-            modifier = Modifier.height(38.dp).testTag("eq_dialog_reset_button"),
+            modifier = Modifier.height(40.dp).testTag("eq_dialog_reset_button"),
           ) { Text(strings.eqResetBtn, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
-          TextButton(onClick = onDismiss, modifier = Modifier.height(38.dp)) {
+          TextButton(onClick = onDismiss, modifier = Modifier.height(40.dp)) {
             Text(strings.close, fontWeight = FontWeight.SemiBold)
           }
         }
@@ -607,6 +619,350 @@ fun EqualizerDialog(
         TextButton(onClick = { renameSlotIndex = -1 }) { Text(strings.close) }
       },
     )
+  }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun GraduatedBassBoostControl(
+  strings: AppStrings,
+  bassBoost: Int,
+  isCallAudioActive: Boolean,
+  onInlineEditorOpened: suspend () -> Unit,
+  onSetBassBoost: (Int) -> Unit,
+) {
+  val palette = LocalGlossyPalette.current
+  val haptics = LocalHapticFeedback.current
+  val clampedProp = bassBoost.coerceIn(0, 1000)
+  val currentAppliedState by rememberUpdatedState(clampedProp)
+
+  var isDraggingSlider by remember { mutableStateOf(false) }
+  var suppressSliderUntilRelease by remember { mutableStateOf(false) }
+  var sliderDraft by remember { mutableFloatStateOf(clampedProp.toFloat()) }
+  var isInlineEditorOpen by remember { mutableStateOf(false) }
+  var draftInput by remember { mutableStateOf(TextFieldValue(text = clampedProp.toString())) }
+  val focusRequester = remember { FocusRequester() }
+
+  LaunchedEffect(clampedProp, isDraggingSlider) {
+    if (!isDraggingSlider) {
+      sliderDraft = clampedProp.toFloat()
+    }
+  }
+
+  LaunchedEffect(isInlineEditorOpen) {
+    if (isInlineEditorOpen) {
+      onInlineEditorOpened()
+      runCatching { focusRequester.requestFocus() }
+    }
+  }
+
+  fun normalizeAsciiDigits(raw: String): String {
+    val sb = StringBuilder(raw.length)
+    for (ch in raw) {
+      val digit = Character.digit(ch, 10)
+      if (digit in 0..9) {
+        sb.append(('0'.code + digit).toChar())
+      }
+    }
+    return sb.toString()
+  }
+
+  fun openInlineEditor(initialValue: Int = currentAppliedState) {
+    if (isCallAudioActive) return
+    val initialText = initialValue.coerceIn(0, 1000).toString()
+    draftInput = TextFieldValue(text = initialText, selection = TextRange(0, initialText.length))
+    isInlineEditorOpen = true
+  }
+
+  fun confirmInlineInput() {
+    val parsed = normalizeAsciiDigits(draftInput.text).toIntOrNull()
+    if (parsed != null) {
+      val clamped = parsed.coerceIn(0, 1000)
+      isDraggingSlider = false
+      sliderDraft = clamped.toFloat()
+      onSetBassBoost(clamped)
+    }
+    isInlineEditorOpen = false
+  }
+
+  val displayedValue = if (isCallAudioActive) 0 else clampedProp
+
+  Column(
+    modifier =
+      Modifier.fillMaxWidth()
+        .clip(RoundedCornerShape(14.dp))
+        .background(palette.gaugeTrack)
+        .border(1.dp, palette.rimLight, RoundedCornerShape(14.dp))
+        .padding(horizontal = 10.dp, vertical = 8.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    // Inline numeric input positioned directly ABOVE the last applied value when long-pressed
+    if (isInlineEditorOpen) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        OutlinedTextField(
+          value = draftInput,
+          onValueChange = { next ->
+            val digitsOnly = normalizeAsciiDigits(next.text).take(4)
+            draftInput =
+              next.copy(
+                text = digitsOnly,
+                selection = TextRange(digitsOnly.length),
+              )
+          },
+          singleLine = true,
+          label = { Text("0 - 1000", fontSize = 10.sp) },
+          keyboardOptions =
+            KeyboardOptions(
+              keyboardType = KeyboardType.Number,
+              imeAction = ImeAction.Done,
+            ),
+          keyboardActions = KeyboardActions(onDone = { confirmInlineInput() }),
+          modifier =
+            Modifier.weight(1f)
+              .focusRequester(focusRequester)
+              .testTag("eq_bass_boost_input"),
+        )
+        Button(
+          onClick = { confirmInlineInput() },
+          enabled = !isCallAudioActive,
+          colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary),
+          contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+          modifier = Modifier.height(48.dp).testTag("eq_bass_boost_ok_button"),
+        ) {
+          Text(
+            text = strings.okAction,
+            color = Color.White,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 13.sp,
+          )
+        }
+        IconButton(
+          onClick = { isInlineEditorOpen = false },
+          modifier = Modifier.size(48.dp).testTag("eq_bass_boost_cancel_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Close,
+            contentDescription = strings.close,
+            tint = palette.textSecondary,
+          )
+        }
+      }
+    }
+
+    // Long-pressable control surface (header + last applied value + graduated slider + scale marks)
+    Column(
+      modifier =
+        Modifier.fillMaxWidth()
+          .pointerInput(isCallAudioActive) {
+            if (isCallAudioActive) return@pointerInput
+            val touchSlop = viewConfiguration.touchSlop
+            val longPressMs = viewConfiguration.longPressTimeoutMillis
+            awaitEachGesture {
+              val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+              val startPos = down.position
+              val prePressValue = currentAppliedState
+              val deadline = System.currentTimeMillis() + longPressMs
+              var longPressed = false
+
+              while (true) {
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 0L) {
+                  longPressed = true
+                  break
+                }
+                val event =
+                  withTimeoutOrNull(remaining) {
+                    awaitPointerEvent(pass = PointerEventPass.Initial)
+                  }
+                if (event == null) {
+                  longPressed = true
+                  break
+                }
+                if (event.changes.all { !it.pressed }) {
+                  suppressSliderUntilRelease = false
+                  isDraggingSlider = false
+                  break
+                }
+                val movedTooFar =
+                  event.changes.any { (it.position - startPos).getDistance() > touchSlop }
+                if (movedTooFar) {
+                  break
+                }
+              }
+
+              if (longPressed) {
+                suppressSliderUntilRelease = true
+                isDraggingSlider = false
+                if (currentAppliedState != prePressValue) {
+                  onSetBassBoost(prePressValue)
+                }
+                sliderDraft = prePressValue.toFloat()
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                openInlineEditor(prePressValue)
+
+                while (true) {
+                  val releaseEvent = awaitPointerEvent(pass = PointerEventPass.Initial)
+                  if (releaseEvent.changes.all { !it.pressed }) {
+                    suppressSliderUntilRelease = false
+                    isDraggingSlider = false
+                    break
+                  }
+                }
+              } else {
+                // Wait for pointer lift/cancel to guarantee isDraggingSlider can never stay stuck true
+                while (true) {
+                  val tailEvent = awaitPointerEvent(pass = PointerEventPass.Final)
+                  if (tailEvent.changes.all { !it.pressed }) {
+                    isDraggingSlider = false
+                    suppressSliderUntilRelease = false
+                    break
+                  }
+                }
+              }
+            }
+          },
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      // Label + Hold hint + Last applied value badge (directly below inline input)
+      Row(
+        modifier =
+          Modifier.fillMaxWidth()
+            .combinedClickable(
+              enabled = !isCallAudioActive,
+              onClick = {},
+              onLongClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                openInlineEditor()
+              },
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.weight(1f),
+        ) {
+          Text(
+            text = strings.bassBoostLabel,
+            color = if (isCallAudioActive) palette.textSecondary else palette.textPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (!isCallAudioActive) {
+            Text(
+              text = strings.bassBoostHoldHint,
+              color = palette.textSecondary,
+              fontSize = 9.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+        Box(
+          modifier =
+            Modifier.clip(RoundedCornerShape(8.dp))
+              .background(
+                if (isCallAudioActive) palette.cardBottom
+                else palette.accentPrimary.copy(alpha = 0.22f),
+              )
+              .border(
+                1.dp,
+                if (isCallAudioActive) palette.rimLight else palette.accentSecondary.copy(alpha = 0.55f),
+                RoundedCornerShape(8.dp),
+              )
+              .padding(horizontal = 8.dp, vertical = 2.dp)
+              .testTag("eq_bass_boost_value"),
+        ) {
+          Text(
+            text = String.format(strings.bassBoostLastAppliedFmt, displayedValue),
+            color = if (isCallAudioActive) palette.textSecondary else palette.accentSecondary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+          )
+        }
+      }
+
+      // Graduated 0-1000 Slider + Scale Ticks + Numeric Labels (LTR for consistent 0 -> 1000 axis)
+      CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+          Slider(
+            value = if (isCallAudioActive) 0f else sliderDraft.coerceIn(0f, 1000f),
+            onValueChange = { raw ->
+              if (!suppressSliderUntilRelease) {
+                val next = raw.roundToInt().coerceIn(0, 1000)
+                isDraggingSlider = true
+                sliderDraft = next.toFloat()
+                onSetBassBoost(next)
+              }
+            },
+            onValueChangeFinished = {
+              isDraggingSlider = false
+            },
+            valueRange = 0f..1000f,
+            steps = 19,
+            enabled = !isCallAudioActive,
+            colors =
+              SliderDefaults.colors(
+                thumbColor = palette.accentSecondary,
+                activeTrackColor = palette.accentPrimary,
+                inactiveTrackColor = palette.rimLight.copy(alpha = 0.35f),
+                activeTickColor = Color.White.copy(alpha = 0.78f),
+                inactiveTickColor = palette.textSecondary.copy(alpha = 0.55f),
+              ),
+            modifier = Modifier.fillMaxWidth().height(34.dp).testTag("eq_bass_boost_slider"),
+          )
+
+          // Graduation tick ruler (20 intervals of 50; major ticks at 0, 250, 500, 750, 1000)
+          Canvas(
+            modifier =
+              Modifier.fillMaxWidth()
+                .padding(horizontal = 10.dp)
+                .height(10.dp),
+          ) {
+            val steps = 20
+            val w = size.width
+            for (i in 0..steps) {
+              val x = (i.toFloat() / steps.toFloat()) * w
+              val isMajor = i % 5 == 0
+              val tickTop = if (isMajor) 0f else 3.dp.toPx()
+              val tickBottom = size.height
+              drawLine(
+                color =
+                  if (isMajor) palette.accentSecondary.copy(alpha = 0.85f)
+                  else palette.textSecondary.copy(alpha = 0.45f),
+                start = Offset(x, tickTop),
+                end = Offset(x, tickBottom),
+                strokeWidth = if (isMajor) 1.5.dp.toPx() else 0.9.dp.toPx(),
+              )
+            }
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            listOf("0", "250", "500", "750", "1000").forEach { mark ->
+              Text(
+                text = mark,
+                color = if (mark == "500") palette.accentSecondary else palette.textSecondary,
+                fontSize = 8.5.sp,
+                fontWeight =
+                  if (mark == "0" || mark == "500" || mark == "1000") FontWeight.Bold
+                  else FontWeight.Medium,
+              )
+            }
+          }
+        }
+      }
+    }
   }
 }
 
@@ -663,7 +1019,7 @@ private fun TenBandVerticalEqualizerDeck(
 
       // Main dB Scale + 10 Vertical Slider Tracks
       Row(
-        modifier = Modifier.fillMaxWidth().height(128.dp),
+        modifier = Modifier.fillMaxWidth().height(114.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         // Vertical dB Scale (+12 / +6 / 0 / -6 / -12)

@@ -2,11 +2,13 @@ package com.example
 
 import com.example.audio.AudioEqFormula
 import com.example.audio.EqPresetsCatalog
+import com.example.audio.LocalQueueController
 import com.example.audio.PlaybackStateTracker
 import com.example.model.AudioProfileMode
 import com.example.model.PlaybackVisualState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -185,12 +187,12 @@ class AudioEqFormulaTest {
 
     // Active local track transitions IDLE -> PLAYING -> PAUSED -> PLAYING -> IDLE
     assertEquals(PlaybackVisualState.PLAYING, tracker.onLocalStarted())
-    assertEquals(PlaybackVisualState.PAUSED, tracker.onLocalPaused())
+    assertEquals(PlaybackVisualState.PAUSED, tracker.onLocalPaused(nowMs = 3_800L))
     assertEquals(
       PlaybackVisualState.PAUSED,
       tracker.poll(hasLocalPlayer = true, localIsPlaying = false, externalMusicActive = true, isCallActive = false, nowMs = 4_000L),
     )
-    assertEquals(PlaybackVisualState.PLAYING, tracker.onLocalResumed())
+    assertEquals(PlaybackVisualState.PLAYING, tracker.onLocalResumed(nowMs = 4_500L))
     assertEquals(PlaybackVisualState.IDLE, tracker.onLocalCompleted())
 
     // External playback starts (2 active polls) -> PAUSED via user press ignores tail decay for 5s
@@ -214,5 +216,78 @@ class AudioEqFormulaTest {
     )
     // Resume from PAUSED moves cleanly to PLAYING with grace window
     assertEquals(PlaybackVisualState.PLAYING, tracker.onExternalButtonPressed(nowMs = 16_000L))
+
+    // Rapid double-tap inside debounce window does NOT flicker PLAYING <-> PAUSED
+    assertEquals(PlaybackVisualState.PLAYING, tracker.onExternalButtonPressed(nowMs = 16_120L))
+    assertEquals(PlaybackVisualState.PAUSED, tracker.onExternalButtonPressed(nowMs = 16_350L))
+    assertEquals(PlaybackVisualState.PAUSED, tracker.onExternalButtonPressed(nowMs = 16_450L))
+  }
+
+  @Test
+  fun `local queue advances continuously across tracks unless manually paused or stale`() {
+    val queue = LocalQueueController<String>()
+    queue.load(listOf("track_0.mp3", "track_1.mp3", "track_2.mp3"))
+
+    val gen0 = queue.setActiveIndex(0)
+    assertEquals(0, queue.index())
+    assertEquals(1, queue.nextIndexAfterCompletion(gen0))
+
+    val gen1 = queue.setActiveIndex(1)
+    assertEquals(1, queue.index())
+    // Stale completion callback from track 0 cannot hijack track 1
+    assertNull(queue.nextIndexAfterCompletion(gen0))
+    assertEquals(2, queue.nextIndexAfterCompletion(gen1))
+
+    // Manual pause prevents unexpected track advance
+    queue.markManuallyPaused()
+    assertNull(queue.nextIndexAfterCompletion(gen1))
+
+    // Resuming and advancing to final track ends cleanly at queue end
+    val gen2 = queue.setActiveIndex(2)
+    assertNull(queue.nextIndexAfterCompletion(gen2))
+
+    // Resetting after natural queue end returns resume index to 0 for full continuous replay
+    queue.resetToStartAfterCompletion()
+    assertEquals(0, queue.resumeIndex())
+    assertFalse(queue.isManuallyPaused())
+  }
+
+  @Test
+  fun `exact bass boost values clamp strictly within 0 to 1000 without step rounding in media mode`() {
+    val exact =
+      AudioEqFormula.computeEffectiveProfile(
+        mediaBandsMb = EqPresetsCatalog.philipsPresets[1].bandsMb,
+        selectedPresetIndex = 1,
+        isCallActive = false,
+        requestedBassBoost = 635,
+        hearingBoostEnabled = false,
+        deEssEnabled = false,
+        spatialAudioEnabled = false,
+      )
+    assertEquals(635, exact.effectiveBassBoost)
+
+    val overMax =
+      AudioEqFormula.computeEffectiveProfile(
+        mediaBandsMb = List(EqPresetsCatalog.BAND_COUNT) { 0 },
+        selectedPresetIndex = -1,
+        isCallActive = false,
+        requestedBassBoost = 1500,
+        hearingBoostEnabled = false,
+        deEssEnabled = false,
+        spatialAudioEnabled = false,
+      )
+    assertEquals(1000, overMax.effectiveBassBoost)
+
+    val belowMin =
+      AudioEqFormula.computeEffectiveProfile(
+        mediaBandsMb = List(EqPresetsCatalog.BAND_COUNT) { 0 },
+        selectedPresetIndex = -1,
+        isCallActive = false,
+        requestedBassBoost = -25,
+        hearingBoostEnabled = false,
+        deEssEnabled = false,
+        spatialAudioEnabled = false,
+      )
+    assertEquals(0, belowMin.effectiveBassBoost)
   }
 }

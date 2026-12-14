@@ -244,6 +244,12 @@ class AppPreferencesRepository(private val context: Context) {
     }
   }
 
+  suspend fun setBassBoostStrength(strength: Int) {
+    context.dataStore.edit {
+      it[Keys.BASS_BOOST] = strength.coerceIn(0, 1000)
+    }
+  }
+
   suspend fun setAudioEnhancements(
     hearingBoost: Boolean,
     deEss: Boolean,

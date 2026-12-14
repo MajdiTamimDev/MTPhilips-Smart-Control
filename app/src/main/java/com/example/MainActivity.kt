@@ -156,6 +156,7 @@ private fun MainAppRoot(
   val callAudioRoute by viewModel.callAudioRoute.collectAsStateWithLifecycle()
   val localTrackTitle by viewModel.localTrackTitle.collectAsStateWithLifecycle()
   val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+  val effectiveBassBoost by viewModel.effectiveBassBoost.collectAsStateWithLifecycle()
   val installedMediaApps by viewModel.installedMediaApps.collectAsStateWithLifecycle()
   val touchOverridesFeedback by viewModel.touchOverridesFeedback.collectAsStateWithLifecycle()
   val hardwareReport by viewModel.hardwareReport.collectAsStateWithLifecycle()
@@ -167,13 +168,13 @@ private fun MainAppRoot(
   val pagerState = rememberPagerState(initialPage = if (currentTab == AppTab.CALLS) 0 else 1, pageCount = { 2 })
   val coroutineScope = rememberCoroutineScope()
 
-  // Storage Access Framework (SAF) picker for single local audio files without storage permissions
+  // Storage Access Framework (SAF) picker for one or multiple local audio files without storage permissions
   val audioPickerLauncher =
     rememberLauncherForActivityResult(
-      contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-      if (uri != null) {
-        viewModel.onLocalAudioPicked(uri)
+      contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+      if (uris.isNotEmpty()) {
+        viewModel.onLocalAudioFilesPicked(uris)
       }
     }
 
@@ -402,7 +403,7 @@ private fun MainAppRoot(
                   rightTouchEnabled = prefs.rightTouchEnabled,
                   eqPresetIndex = prefs.eqPresetIndex,
                   eqBandsMb = prefs.eqBandLevelsMillibels,
-                  bassBoost = prefs.bassBoostStrength,
+                  bassBoost = effectiveBassBoost,
                   hearingBoostEnabled = prefs.hearingBoostEnabled,
                   deEssEnabled = prefs.deEssEnabled,
                   spatialAudioEnabled = prefs.spatialAudioEnabled,

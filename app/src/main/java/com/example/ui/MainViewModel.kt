@@ -127,6 +127,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   private var lastSyncedVolumePercent: Int? = null
   private var lastAppliedAudioConfig: AudioConfigSnapshot? = null
+  private var latestBassBoostSeq: Long = 0L
+  private var pendingBassBoostTarget: Int? = null
+
+  private val _effectiveBassBoost = MutableStateFlow(0)
+  val effectiveBassBoost: StateFlow<Int> = _effectiveBassBoost.asStateFlow()
 
   init {
     refreshHardwareCheck(reinitAudio = true)
@@ -161,11 +166,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
               else HexFieldState.DEFAULT,
           )
 
+        val pendingBass = pendingBassBoostTarget
+        val resolvedBassBoost =
+          if (pendingBass != null) {
+            if (p.bassBoostStrength == pendingBass) {
+              pendingBassBoostTarget = null
+            }
+            pendingBass
+          } else {
+            p.bassBoostStrength
+          }
+        _effectiveBassBoost.value = resolvedBassBoost
+
         val config =
           AudioConfigSnapshot(
             bandsMb = p.eqBandLevelsMillibels,
             presetIndex = p.eqPresetIndex,
-            bassBoost = p.bassBoostStrength,
+            bassBoost = resolvedBassBoost,
             hearingBoost = p.hearingBoostEnabled,
             deEss = p.deEssEnabled,
             spatialAudio = p.spatialAudioEnabled,
@@ -286,6 +303,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun onLocalAudioFilesPicked(uris: List<Uri>) {
+    if (uris.isEmpty()) return
+    if (uris.size == 1) {
+      onLocalAudioPicked(uris.first())
+      return
+    }
+    if (audio.playLocalAudioUris(uris)) {
+      showToast(String.format(currentStrings().msgFolderImportedCount, uris.size))
+      refreshHardwareCheck(reinitAudio = false)
+    } else {
+      showToast(currentStrings().msgAppNotFound)
+    }
+  }
+
   fun onLocalFolderPicked(treeUri: Uri) {
     viewModelScope.launch {
       val tracks = withContext(Dispatchers.IO) { audio.scanAudioFolderTree(treeUri) }
@@ -362,8 +393,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     lastSyncedVolumePercent = clamped
     audio.setVolumePercent(clamped, updateSystemStreams = true)
     val p = preferences.value
+    val active = lastAppliedAudioConfig
+    val currentPreset = active?.presetIndex ?: p.eqPresetIndex
+    val currentBands = active?.bandsMb ?: p.eqBandLevelsMillibels
+    val currentBass = _effectiveBassBoost.value
     viewModelScope.launch {
-      prefsRepo.saveAudioSettings(clamped, p.eqPresetIndex, p.eqBandLevelsMillibels, p.bassBoostStrength)
+      prefsRepo.saveAudioSettings(clamped, currentPreset, currentBands, currentBass)
     }
   }
 
@@ -397,35 +432,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun selectPhilipsEqPreset(index: Int) {
     val preset = EqPresetsCatalog.philipsPresets.getOrNull(index) ?: return
     val p = preferences.value
+    val active = lastAppliedAudioConfig
+    val currentBass = _effectiveBassBoost.value
+    val currentVol = lastSyncedVolumePercent ?: p.volumePercent
     applyAudioConfigImmediately(
       bandsMb = preset.bandsMb,
       presetIndex = index,
-      bassBoost = p.bassBoostStrength,
-      hearingBoost = p.hearingBoostEnabled,
-      deEss = p.deEssEnabled,
-      spatialAudio = p.spatialAudioEnabled,
+      bassBoost = currentBass,
+      hearingBoost = active?.hearingBoost ?: p.hearingBoostEnabled,
+      deEss = active?.deEss ?: p.deEssEnabled,
+      spatialAudio = active?.spatialAudio ?: p.spatialAudioEnabled,
     )
     if (audio.isCallAudioActive.value && index == EqPresetsCatalog.DANCE_PRESET_INDEX) {
       showToast(currentStrings().danceBlockedCallNote)
     }
     viewModelScope.launch {
-      prefsRepo.saveAudioSettings(p.volumePercent, index, preset.bandsMb, p.bassBoostStrength)
+      prefsRepo.saveAudioSettings(currentVol, index, preset.bandsMb, currentBass)
     }
   }
 
   fun resetEqualizer() {
     val flat = EqPresetsCatalog.philipsPresets[0].bandsMb
     val p = preferences.value
+    val active = lastAppliedAudioConfig
+    val currentVol = lastSyncedVolumePercent ?: p.volumePercent
+    val seq = ++latestBassBoostSeq
+    pendingBassBoostTarget = 0
+    _effectiveBassBoost.value = 0
     applyAudioConfigImmediately(
       bandsMb = flat,
       presetIndex = 0,
       bassBoost = 0,
-      hearingBoost = p.hearingBoostEnabled,
-      deEss = p.deEssEnabled,
-      spatialAudio = p.spatialAudioEnabled,
+      hearingBoost = active?.hearingBoost ?: p.hearingBoostEnabled,
+      deEss = active?.deEss ?: p.deEssEnabled,
+      spatialAudio = active?.spatialAudio ?: p.spatialAudioEnabled,
     )
     viewModelScope.launch {
-      prefsRepo.saveAudioSettings(p.volumePercent, 0, flat, 0)
+      prefsRepo.saveAudioSettings(currentVol, 0, flat, 0)
+      if (latestBassBoostSeq == seq && preferences.value.bassBoostStrength == 0) {
+        pendingBassBoostTarget = null
+      }
     }
     showToast(currentStrings().msgEqReset)
   }
@@ -433,44 +479,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun selectProDspPreset(proIndex: Int) {
     val preset = EqPresetsCatalog.proDspPresets.getOrNull(proIndex) ?: return
     val p = preferences.value
+    val active = lastAppliedAudioConfig
+    val currentBass = _effectiveBassBoost.value
+    val currentVol = lastSyncedVolumePercent ?: p.volumePercent
     val presetId = EqPresetsCatalog.PRO_DSP_OFFSET + proIndex
     applyAudioConfigImmediately(
       bandsMb = preset.bandsMb,
       presetIndex = presetId,
-      bassBoost = p.bassBoostStrength,
-      hearingBoost = p.hearingBoostEnabled,
-      deEss = p.deEssEnabled,
-      spatialAudio = p.spatialAudioEnabled,
+      bassBoost = currentBass,
+      hearingBoost = active?.hearingBoost ?: p.hearingBoostEnabled,
+      deEss = active?.deEss ?: p.deEssEnabled,
+      spatialAudio = active?.spatialAudio ?: p.spatialAudioEnabled,
     )
     if (audio.isCallAudioActive.value && EqPresetsCatalog.isHeavyBassPreset(presetId)) {
       showToast(currentStrings().danceBlockedCallNote)
     }
     viewModelScope.launch {
-      prefsRepo.saveAudioSettings(p.volumePercent, presetId, preset.bandsMb, p.bassBoostStrength)
+      prefsRepo.saveAudioSettings(currentVol, presetId, preset.bandsMb, currentBass)
     }
   }
 
   fun selectCustomSlotPreset(slotIndex: Int) {
     val p = preferences.value
+    val active = lastAppliedAudioConfig
     val slot = p.customPresets.getOrNull(slotIndex) ?: return
+    val currentBass = _effectiveBassBoost.value
+    val currentVol = lastSyncedVolumePercent ?: p.volumePercent
     val presetId = 6 + slotIndex
     applyAudioConfigImmediately(
       bandsMb = slot.bandsMb,
       presetIndex = presetId,
-      bassBoost = p.bassBoostStrength,
-      hearingBoost = p.hearingBoostEnabled,
-      deEss = p.deEssEnabled,
-      spatialAudio = p.spatialAudioEnabled,
+      bassBoost = currentBass,
+      hearingBoost = active?.hearingBoost ?: p.hearingBoostEnabled,
+      deEss = active?.deEss ?: p.deEssEnabled,
+      spatialAudio = active?.spatialAudio ?: p.spatialAudioEnabled,
     )
     viewModelScope.launch {
-      prefsRepo.saveAudioSettings(p.volumePercent, presetId, slot.bandsMb, p.bassBoostStrength)
+      prefsRepo.saveAudioSettings(currentVol, presetId, slot.bandsMb, currentBass)
     }
   }
 
   fun saveCurrentEqToSlot(slotIndex: Int, slotName: String) {
     val p = preferences.value
+    val bands = lastAppliedAudioConfig?.bandsMb ?: p.eqBandLevelsMillibels
     viewModelScope.launch {
-      prefsRepo.saveCustomPresetSlot(slotIndex, slotName, p.eqBandLevelsMillibels)
+      prefsRepo.saveCustomPresetSlot(slotIndex, slotName, bands)
       showToast(currentStrings().msgPresetSaved)
     }
   }
@@ -486,84 +539,104 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun setEqBand(bandIndex: Int, millibels: Int) {
     val p = preferences.value
-    val updated = EqPresetsCatalog.normalizeTenBands(p.eqBandLevelsMillibels).toMutableList()
+    val active = lastAppliedAudioConfig
+    val baseBands = active?.bandsMb ?: p.eqBandLevelsMillibels
+    val updated = EqPresetsCatalog.normalizeTenBands(baseBands).toMutableList()
     if (bandIndex in updated.indices) {
       updated[bandIndex] = millibels.coerceIn(-1200, 1200)
+      val currentBass = _effectiveBassBoost.value
+      val currentVol = lastSyncedVolumePercent ?: p.volumePercent
       applyAudioConfigImmediately(
         bandsMb = updated,
         presetIndex = -1,
-        bassBoost = p.bassBoostStrength,
-        hearingBoost = p.hearingBoostEnabled,
-        deEss = p.deEssEnabled,
-        spatialAudio = p.spatialAudioEnabled,
+        bassBoost = currentBass,
+        hearingBoost = active?.hearingBoost ?: p.hearingBoostEnabled,
+        deEss = active?.deEss ?: p.deEssEnabled,
+        spatialAudio = active?.spatialAudio ?: p.spatialAudioEnabled,
       )
       viewModelScope.launch {
-        prefsRepo.saveAudioSettings(p.volumePercent, -1, updated, p.bassBoostStrength)
+        prefsRepo.saveAudioSettings(currentVol, -1, updated, currentBass)
       }
     }
   }
 
   fun setBassBoost(strength: Int) {
     val clamped = strength.coerceIn(0, 1000)
+    val seq = ++latestBassBoostSeq
+    pendingBassBoostTarget = clamped
+    _effectiveBassBoost.value = clamped
     val p = preferences.value
+    val active = lastAppliedAudioConfig
     applyAudioConfigImmediately(
-      bandsMb = p.eqBandLevelsMillibels,
-      presetIndex = p.eqPresetIndex,
+      bandsMb = active?.bandsMb ?: p.eqBandLevelsMillibels,
+      presetIndex = active?.presetIndex ?: p.eqPresetIndex,
       bassBoost = clamped,
-      hearingBoost = p.hearingBoostEnabled,
-      deEss = p.deEssEnabled,
-      spatialAudio = p.spatialAudioEnabled,
+      hearingBoost = active?.hearingBoost ?: p.hearingBoostEnabled,
+      deEss = active?.deEss ?: p.deEssEnabled,
+      spatialAudio = active?.spatialAudio ?: p.spatialAudioEnabled,
     )
     viewModelScope.launch {
-      prefsRepo.saveAudioSettings(p.volumePercent, p.eqPresetIndex, p.eqBandLevelsMillibels, clamped)
+      prefsRepo.setBassBoostStrength(clamped)
+      if (latestBassBoostSeq == seq && preferences.value.bassBoostStrength == clamped) {
+        pendingBassBoostTarget = null
+      }
     }
   }
 
   fun toggleHearingBoost() {
     val p = preferences.value
-    val next = !p.hearingBoostEnabled
+    val active = lastAppliedAudioConfig
+    val next = !(active?.hearingBoost ?: p.hearingBoostEnabled)
+    val deEss = active?.deEss ?: p.deEssEnabled
+    val spatial = active?.spatialAudio ?: p.spatialAudioEnabled
     applyAudioConfigImmediately(
-      bandsMb = p.eqBandLevelsMillibels,
-      presetIndex = p.eqPresetIndex,
-      bassBoost = p.bassBoostStrength,
+      bandsMb = active?.bandsMb ?: p.eqBandLevelsMillibels,
+      presetIndex = active?.presetIndex ?: p.eqPresetIndex,
+      bassBoost = _effectiveBassBoost.value,
       hearingBoost = next,
-      deEss = p.deEssEnabled,
-      spatialAudio = p.spatialAudioEnabled,
+      deEss = deEss,
+      spatialAudio = spatial,
     )
     viewModelScope.launch {
-      prefsRepo.setAudioEnhancements(next, p.deEssEnabled, p.spatialAudioEnabled)
+      prefsRepo.setAudioEnhancements(next, deEss, spatial)
     }
   }
 
   fun toggleDeEss() {
     val p = preferences.value
-    val next = !p.deEssEnabled
+    val active = lastAppliedAudioConfig
+    val hearing = active?.hearingBoost ?: p.hearingBoostEnabled
+    val next = !(active?.deEss ?: p.deEssEnabled)
+    val spatial = active?.spatialAudio ?: p.spatialAudioEnabled
     applyAudioConfigImmediately(
-      bandsMb = p.eqBandLevelsMillibels,
-      presetIndex = p.eqPresetIndex,
-      bassBoost = p.bassBoostStrength,
-      hearingBoost = p.hearingBoostEnabled,
+      bandsMb = active?.bandsMb ?: p.eqBandLevelsMillibels,
+      presetIndex = active?.presetIndex ?: p.eqPresetIndex,
+      bassBoost = _effectiveBassBoost.value,
+      hearingBoost = hearing,
       deEss = next,
-      spatialAudio = p.spatialAudioEnabled,
+      spatialAudio = spatial,
     )
     viewModelScope.launch {
-      prefsRepo.setAudioEnhancements(p.hearingBoostEnabled, next, p.spatialAudioEnabled)
+      prefsRepo.setAudioEnhancements(hearing, next, spatial)
     }
   }
 
   fun toggleSpatialAudio() {
     val p = preferences.value
-    val next = !p.spatialAudioEnabled
+    val active = lastAppliedAudioConfig
+    val hearing = active?.hearingBoost ?: p.hearingBoostEnabled
+    val deEss = active?.deEss ?: p.deEssEnabled
+    val next = !(active?.spatialAudio ?: p.spatialAudioEnabled)
     applyAudioConfigImmediately(
-      bandsMb = p.eqBandLevelsMillibels,
-      presetIndex = p.eqPresetIndex,
-      bassBoost = p.bassBoostStrength,
-      hearingBoost = p.hearingBoostEnabled,
-      deEss = p.deEssEnabled,
+      bandsMb = active?.bandsMb ?: p.eqBandLevelsMillibels,
+      presetIndex = active?.presetIndex ?: p.eqPresetIndex,
+      bassBoost = _effectiveBassBoost.value,
+      hearingBoost = hearing,
+      deEss = deEss,
       spatialAudio = next,
     )
     viewModelScope.launch {
-      prefsRepo.setAudioEnhancements(p.hearingBoostEnabled, p.deEssEnabled, next)
+      prefsRepo.setAudioEnhancements(hearing, deEss, next)
     }
   }
 

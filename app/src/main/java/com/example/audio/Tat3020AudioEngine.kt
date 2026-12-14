@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.audiofx.BassBoost
@@ -15,6 +16,8 @@ import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.telephony.TelephonyManager
@@ -271,82 +274,113 @@ object AudioEqFormula {
  * - PAUSED: red Stop square icon (user explicitly pressed pause/stop; protected from OS audio tail bounce)
  */
 class PlaybackStateTracker {
+  private val lock = Any()
+
+  @Volatile
   var state: PlaybackVisualState = PlaybackVisualState.IDLE
     private set
 
   private var pauseLockUntilMs: Long = 0L
   private var resumeGraceUntilMs: Long = 0L
   private var playConfirmUntilMs: Long = 0L
+  private var lastButtonPressMs: Long = Long.MIN_VALUE / 2
   private var consecutiveActivePolls: Int = 0
   private var consecutiveInactivePolls: Int = 0
+  private var sawInactiveWhilePaused: Boolean = false
 
-  fun onLocalStarted(): PlaybackVisualState {
-    clearExternalTimers()
-    state = PlaybackVisualState.PLAYING
-    return state
-  }
-
-  fun onLocalPaused(): PlaybackVisualState {
-    clearExternalTimers()
-    state = PlaybackVisualState.PAUSED
-    return state
-  }
-
-  fun onLocalResumed(): PlaybackVisualState {
-    clearExternalTimers()
-    state = PlaybackVisualState.PLAYING
-    return state
-  }
-
-  fun onLocalCompleted(): PlaybackVisualState {
-    clearExternalTimers()
-    state = PlaybackVisualState.IDLE
-    return state
-  }
-
-  fun onLocalStopped(): PlaybackVisualState {
-    clearExternalTimers()
-    state = PlaybackVisualState.IDLE
-    return state
-  }
-
-  fun onExternalPlayerLaunched(nowMs: Long = System.currentTimeMillis()): PlaybackVisualState {
-    clearExternalTimers()
-    state = PlaybackVisualState.IDLE
-    // Ignore stale isMusicActive right after switching players; wait for confirmed active playback
-    pauseLockUntilMs = nowMs + 800L
-    return state
-  }
-
-  fun onExternalButtonPressed(nowMs: Long = System.currentTimeMillis()): PlaybackVisualState {
-    when (state) {
-      PlaybackVisualState.PLAYING -> {
-        state = PlaybackVisualState.PAUSED
-        pauseLockUntilMs = nowMs + PAUSE_LOCK_MS
-        resumeGraceUntilMs = 0L
-        playConfirmUntilMs = 0L
-        consecutiveActivePolls = 0
-        consecutiveInactivePolls = 0
-      }
-      PlaybackVisualState.PAUSED -> {
-        state = PlaybackVisualState.PLAYING
-        resumeGraceUntilMs = nowMs + RESUME_GRACE_MS
-        pauseLockUntilMs = 0L
-        playConfirmUntilMs = 0L
-        consecutiveActivePolls = 0
-        consecutiveInactivePolls = 0
-      }
-      PlaybackVisualState.IDLE -> {
-        // Stay IDLE (light blue) until external session confirms playback so dead taps never flicker
-        playConfirmUntilMs = nowMs + PLAY_CONFIRM_WINDOW_MS
-        pauseLockUntilMs = 0L
-        resumeGraceUntilMs = 0L
-        consecutiveActivePolls = 0
-        consecutiveInactivePolls = 0
-      }
+  fun onLocalStarted(): PlaybackVisualState =
+    synchronized(lock) {
+      clearExternalTimersLocked()
+      state = PlaybackVisualState.PLAYING
+      state
     }
-    return state
-  }
+
+  fun onLocalPaused(nowMs: Long = System.currentTimeMillis()): PlaybackVisualState =
+    synchronized(lock) {
+      clearExternalTimersLocked()
+      lastButtonPressMs = nowMs
+      state = PlaybackVisualState.PAUSED
+      state
+    }
+
+  fun onLocalResumed(nowMs: Long = System.currentTimeMillis()): PlaybackVisualState =
+    synchronized(lock) {
+      clearExternalTimersLocked()
+      lastButtonPressMs = nowMs
+      state = PlaybackVisualState.PLAYING
+      state
+    }
+
+  fun onLocalCompleted(): PlaybackVisualState =
+    synchronized(lock) {
+      clearExternalTimersLocked()
+      lastButtonPressMs = Long.MIN_VALUE / 4
+      state = PlaybackVisualState.IDLE
+      state
+    }
+
+  fun onLocalStopped(): PlaybackVisualState =
+    synchronized(lock) {
+      clearExternalTimersLocked()
+      lastButtonPressMs = Long.MIN_VALUE / 4
+      state = PlaybackVisualState.IDLE
+      state
+    }
+
+  fun onExternalPlayerLaunched(nowMs: Long = System.currentTimeMillis()): PlaybackVisualState =
+    synchronized(lock) {
+      clearExternalTimersLocked()
+      lastButtonPressMs = Long.MIN_VALUE / 4
+      state = PlaybackVisualState.IDLE
+      // Ignore stale isMusicActive right after switching players; wait for confirmed active playback
+      pauseLockUntilMs = nowMs + 800L
+      state
+    }
+
+  fun canAcceptButtonPress(nowMs: Long = System.currentTimeMillis()): Boolean =
+    synchronized(lock) {
+      val elapsed = nowMs - lastButtonPressMs
+      elapsed !in 0L until BUTTON_DEBOUNCE_MS
+    }
+
+  fun onExternalButtonPressed(nowMs: Long = System.currentTimeMillis()): PlaybackVisualState =
+    synchronized(lock) {
+      val elapsed = nowMs - lastButtonPressMs
+      if (elapsed in 0L until BUTTON_DEBOUNCE_MS) {
+        return state
+      }
+      lastButtonPressMs = nowMs
+      when (state) {
+        PlaybackVisualState.PLAYING -> {
+          state = PlaybackVisualState.PAUSED
+          pauseLockUntilMs = nowMs + PAUSE_LOCK_MS
+          resumeGraceUntilMs = 0L
+          playConfirmUntilMs = 0L
+          consecutiveActivePolls = 0
+          consecutiveInactivePolls = 0
+          sawInactiveWhilePaused = false
+        }
+        PlaybackVisualState.PAUSED -> {
+          state = PlaybackVisualState.PLAYING
+          resumeGraceUntilMs = nowMs + RESUME_GRACE_MS
+          pauseLockUntilMs = 0L
+          playConfirmUntilMs = 0L
+          consecutiveActivePolls = 0
+          consecutiveInactivePolls = 0
+          sawInactiveWhilePaused = false
+        }
+        PlaybackVisualState.IDLE -> {
+          // Stay IDLE (light blue) until external session confirms playback so dead taps never flicker
+          playConfirmUntilMs = nowMs + PLAY_CONFIRM_WINDOW_MS
+          pauseLockUntilMs = 0L
+          resumeGraceUntilMs = 0L
+          consecutiveActivePolls = 0
+          consecutiveInactivePolls = 0
+          sawInactiveWhilePaused = false
+        }
+      }
+      state
+    }
 
   fun poll(
     hasLocalPlayer: Boolean,
@@ -354,81 +388,184 @@ class PlaybackStateTracker {
     externalMusicActive: Boolean,
     isCallActive: Boolean,
     nowMs: Long = System.currentTimeMillis(),
-  ): PlaybackVisualState {
-    if (hasLocalPlayer) {
-      clearExternalTimers()
-      state =
-        if (localIsPlaying) {
-          PlaybackVisualState.PLAYING
-        } else if (state == PlaybackVisualState.IDLE) {
-          PlaybackVisualState.IDLE
-        } else {
-          PlaybackVisualState.PAUSED
-        }
-      return state
-    }
+  ): PlaybackVisualState =
+    synchronized(lock) {
+      if (hasLocalPlayer) {
+        clearExternalTimersLocked()
+        state =
+          when {
+            localIsPlaying -> PlaybackVisualState.PLAYING
+            state == PlaybackVisualState.IDLE -> PlaybackVisualState.IDLE
+            else -> PlaybackVisualState.PAUSED
+          }
+        return state
+      }
 
-    if (isCallActive) {
-      clearExternalTimers()
-      state = PlaybackVisualState.IDLE
-      return state
-    }
+      if (isCallActive) {
+        clearExternalTimersLocked()
+        state = PlaybackVisualState.IDLE
+        return state
+      }
 
-    if (externalMusicActive) {
-      consecutiveActivePolls++
-      consecutiveInactivePolls = 0
-    } else {
-      consecutiveInactivePolls++
-      consecutiveActivePolls = 0
-    }
-
-    when (state) {
-      PlaybackVisualState.IDLE -> {
-        val confirmActive = nowMs <= playConfirmUntilMs && externalMusicActive
-        val passiveActive = nowMs > pauseLockUntilMs && consecutiveActivePolls >= 2
-        if (confirmActive || passiveActive) {
-          state = PlaybackVisualState.PLAYING
-          playConfirmUntilMs = 0L
-          consecutiveActivePolls = 0
+      if (externalMusicActive) {
+        consecutiveActivePolls++
+        consecutiveInactivePolls = 0
+      } else {
+        consecutiveInactivePolls++
+        consecutiveActivePolls = 0
+        if (state == PlaybackVisualState.PAUSED) {
+          sawInactiveWhilePaused = true
         }
       }
-      PlaybackVisualState.PLAYING -> {
-        val inResumeGrace = nowMs <= resumeGraceUntilMs
-        if (!inResumeGrace && consecutiveInactivePolls >= 2) {
-          state = PlaybackVisualState.IDLE
-          consecutiveInactivePolls = 0
-        }
-      }
-      PlaybackVisualState.PAUSED -> {
-        // Lock out Android audio tail decay after Pause/Stop; only clear PAUSED if external player
-        // unmistakably resumes continuously well after lock window expires
-        if (nowMs > pauseLockUntilMs && consecutiveActivePolls >= 3) {
-          state = PlaybackVisualState.PLAYING
-          consecutiveActivePolls = 0
-        }
-      }
-    }
-    return state
-  }
 
-  private fun clearExternalTimers() {
+      when (state) {
+        PlaybackVisualState.IDLE -> {
+          val confirmActive = nowMs <= playConfirmUntilMs && externalMusicActive
+          val passiveActive = nowMs > pauseLockUntilMs && consecutiveActivePolls >= 2
+          if (confirmActive || passiveActive) {
+            state = PlaybackVisualState.PLAYING
+            playConfirmUntilMs = 0L
+            consecutiveActivePolls = 0
+          }
+        }
+        PlaybackVisualState.PLAYING -> {
+          val inResumeGrace = nowMs <= resumeGraceUntilMs
+          if (!inResumeGrace && consecutiveInactivePolls >= 2) {
+            state = PlaybackVisualState.IDLE
+            consecutiveInactivePolls = 0
+          }
+        }
+        PlaybackVisualState.PAUSED -> {
+          // Lock out Android audio tail decay after Pause/Stop: stay PAUSED unless OS genuinely
+          // went inactive and then restarted continuously for 3 polls AFTER the lock window.
+          if (sawInactiveWhilePaused && nowMs > pauseLockUntilMs && consecutiveActivePolls >= 3) {
+            state = PlaybackVisualState.PLAYING
+            consecutiveActivePolls = 0
+            sawInactiveWhilePaused = false
+          }
+        }
+      }
+      state
+    }
+
+  private fun clearExternalTimersLocked() {
     pauseLockUntilMs = 0L
     resumeGraceUntilMs = 0L
     playConfirmUntilMs = 0L
     consecutiveActivePolls = 0
     consecutiveInactivePolls = 0
+    sawInactiveWhilePaused = false
   }
 
   companion object {
     const val PAUSE_LOCK_MS = 5_000L
     const val RESUME_GRACE_MS = 3_500L
     const val PLAY_CONFIRM_WINDOW_MS = 2_500L
+    const val BUTTON_DEBOUNCE_MS = 280L
+  }
+}
+
+/**
+ * Pure-JVM local playback queue state ensuring continuous auto-next (0 -> 1 -> ...)
+ * across imported tracks/folders unless explicitly paused or stopped by the user.
+ */
+class LocalQueueController<T>(private val maxQueueSize: Int = 400) {
+  private val lock = Any()
+  private var items: List<T> = emptyList()
+  private var currentIndex: Int = -1
+  private var generation: Long = 0L
+  private var manuallyPaused: Boolean = false
+
+  fun load(newItems: List<T>): Long =
+    synchronized(lock) {
+      items = newItems.take(maxQueueSize)
+      currentIndex = if (items.isEmpty()) -1 else 0
+      manuallyPaused = false
+      generation++
+      generation
+    }
+
+  fun hasItems(): Boolean = synchronized(lock) { items.isNotEmpty() }
+
+  fun size(): Int = synchronized(lock) { items.size }
+
+  fun index(): Int = synchronized(lock) { currentIndex }
+
+  fun currentGeneration(): Long = synchronized(lock) { generation }
+
+  fun isManuallyPaused(): Boolean = synchronized(lock) { manuallyPaused }
+
+  fun trackAt(idx: Int): T? = synchronized(lock) { items.getOrNull(idx) }
+
+  fun setActiveIndex(idx: Int): Long =
+    synchronized(lock) {
+      currentIndex = if (idx in items.indices) idx else -1
+      manuallyPaused = false
+      generation++
+      generation
+    }
+
+  fun nextWrapIndex(): Int? =
+    synchronized(lock) {
+      if (items.isEmpty()) return null
+      if (currentIndex + 1 < items.size) currentIndex + 1 else 0
+    }
+
+  fun prevWrapIndex(): Int? =
+    synchronized(lock) {
+      if (items.isEmpty()) return null
+      if (currentIndex - 1 >= 0) currentIndex - 1 else items.lastIndex
+    }
+
+  fun resumeIndex(): Int? =
+    synchronized(lock) {
+      if (items.isEmpty()) return null
+      currentIndex.coerceIn(0, items.lastIndex)
+    }
+
+  fun markManuallyPaused() {
+    synchronized(lock) {
+      manuallyPaused = true
+      generation++
+    }
+  }
+
+  fun markManuallyResumed() {
+    synchronized(lock) {
+      manuallyPaused = false
+    }
+  }
+
+  fun nextIndexAfterCompletion(expectedGeneration: Long): Int? =
+    synchronized(lock) {
+      if (manuallyPaused || expectedGeneration != generation) return null
+      val nextIdx = currentIndex + 1
+      if (nextIdx in items.indices) nextIdx else null
+    }
+
+  fun resetToStartAfterCompletion() {
+    synchronized(lock) {
+      currentIndex = if (items.isEmpty()) -1 else 0
+      manuallyPaused = false
+      generation++
+    }
+  }
+
+  fun clear() {
+    synchronized(lock) {
+      items = emptyList()
+      currentIndex = -1
+      manuallyPaused = false
+      generation++
+    }
   }
 }
 
 class Tat3020AudioEngine(private val context: Context) {
   private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
   private val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private val playerLock = Any()
 
   // API 28+ multi-stage DSP (10-band PreEQ + 3-band MBC + 10-band PostEQ + Soft Limiter)
   private var dynamicsProcessing: DynamicsProcessing? = null
@@ -442,10 +579,11 @@ class Tat3020AudioEngine(private val context: Context) {
   private var virtualizer: Virtualizer? = null
 
   private var mediaPlayer: MediaPlayer? = null
+  private var cachedFocusRequest: Any? = null
+  private var hasAudioFocus: Boolean = false
   private var activeEffectSessionId: Int = 0
   private var sessionZeroSupported: Boolean = false
-  @Volatile private var trackQueue: List<LocalAudioTrack> = emptyList()
-  @Volatile private var currentTrackIndex: Int = -1
+  private val queueController = LocalQueueController<LocalAudioTrack>(MAX_QUEUE_TRACKS)
   private val playbackTracker = PlaybackStateTracker()
 
   private val _diagnostics = MutableStateFlow(AudioDiagnostics())
@@ -707,7 +845,7 @@ class Tat3020AudioEngine(private val context: Context) {
         DocumentsContract.Document.COLUMN_DISPLAY_NAME,
         DocumentsContract.Document.COLUMN_MIME_TYPE,
       )
-    val dirs = mutableListOf<String>()
+    val dirs = mutableListOf<Pair<String, String>>()
     val files = mutableListOf<LocalAudioTrack>()
 
     runCatching {
@@ -721,7 +859,7 @@ class Tat3020AudioEngine(private val context: Context) {
           val mime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
           if (docId.isNullOrBlank()) continue
           if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-            dirs.add(docId)
+            dirs.add(docId to (name ?: docId))
           } else if (isAudioDocument(mime, name)) {
             val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
             val title = name?.takeIf { it.isNotBlank() } ?: docUri.lastPathSegment ?: "Audio Track"
@@ -736,160 +874,306 @@ class Tat3020AudioEngine(private val context: Context) {
       if (out.size >= MAX_QUEUE_TRACKS) return
       out.add(track)
     }
-    for (subDirId in dirs) {
+    dirs.sortBy { it.second.lowercase(Locale.US) }
+    for ((subDirId, _) in dirs) {
       if (out.size >= MAX_QUEUE_TRACKS) return
       collectAudioDocsRecursive(treeUri, subDirId, depth + 1, out)
     }
   }
 
   fun playLocalAudioUri(uri: Uri, displayName: String? = null): Boolean {
+    runCatching {
+      context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
     val resolvedName = displayName ?: queryDisplayName(uri) ?: uri.lastPathSegment ?: "Audio Track"
-    trackQueue = listOf(LocalAudioTrack(uri = uri, title = resolvedName))
-    currentTrackIndex = 0
-    return playTrackAtIndex(0)
+    queueController.load(listOf(LocalAudioTrack(uri = uri, title = resolvedName)))
+    return playFromIndexUntilPlayable(startIndex = 0)
+  }
+
+  fun playLocalAudioUris(uris: List<Uri>): Boolean {
+    val tracks =
+      uris.take(MAX_QUEUE_TRACKS).map { uri ->
+        runCatching {
+          context.contentResolver.takePersistableUriPermission(
+            uri,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION,
+          )
+        }
+        val title = queryDisplayName(uri) ?: uri.lastPathSegment ?: "Audio Track"
+        LocalAudioTrack(uri = uri, title = title)
+      }
+    return playLocalQueue(tracks)
   }
 
   fun playLocalQueue(tracks: List<LocalAudioTrack>): Boolean {
     if (tracks.isEmpty()) return false
-    trackQueue = tracks.take(MAX_QUEUE_TRACKS)
-    currentTrackIndex = 0
-    return playTrackAtIndex(0)
+    queueController.load(tracks)
+    return playFromIndexUntilPlayable(startIndex = 0)
   }
 
-  fun hasLocalQueue(): Boolean = trackQueue.isNotEmpty()
+  fun hasLocalQueue(): Boolean = queueController.hasItems()
 
   fun nextLocalTrack(): Boolean {
-    val queue = trackQueue
-    if (queue.isEmpty()) return false
-    val nextIdx = if (currentTrackIndex + 1 < queue.size) currentTrackIndex + 1 else 0
-    return playTrackAtIndex(nextIdx)
+    val nextIdx = queueController.nextWrapIndex() ?: return false
+    return playFromIndexUntilPlayable(startIndex = nextIdx)
   }
 
   fun prevLocalTrack(): Boolean {
-    val queue = trackQueue
-    if (queue.isEmpty()) return false
-    val prevIdx = if (currentTrackIndex - 1 >= 0) currentTrackIndex - 1 else queue.lastIndex
-    return playTrackAtIndex(prevIdx)
+    val prevIdx = queueController.prevWrapIndex() ?: return false
+    if (playTrackAtIndex(prevIdx)) return true
+    return playFromIndexUntilPlayable(startIndex = prevIdx)
+  }
+
+  private fun playFromIndexUntilPlayable(startIndex: Int): Boolean {
+    val total = queueController.size()
+    if (total <= 0 || startIndex !in 0 until total) return false
+    for (idx in startIndex until total) {
+      if (playTrackAtIndex(idx)) {
+        return true
+      }
+    }
+    releaseMediaPlayerOnly(alreadyStopped = true)
+    abandonPlaybackFocus()
+    queueController.resetToStartAfterCompletion()
+    _playbackState.value = playbackTracker.onLocalCompleted()
+    return false
   }
 
   private fun playTrackAtIndex(index: Int): Boolean {
-    val queue = trackQueue
-    val track = queue.getOrNull(index) ?: return false
-    releaseMediaPlayerOnly()
-    currentTrackIndex = index
-    return runCatching {
-        val mp =
-          MediaPlayer().apply {
-            setAudioAttributes(
-              AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .build(),
-            )
-            setDataSource(context, track.uri)
-            prepare()
-              setOnCompletionListener {
-                val nextIdx = currentTrackIndex + 1
-                if (trackQueue.isNotEmpty() && nextIdx < trackQueue.size) {
-                  playTrackAtIndex(nextIdx)
-                } else {
-                  releaseMediaPlayerOnly()
-                  _playbackState.value = playbackTracker.onLocalCompleted()
-                }
-              }
-              start()
+    synchronized(playerLock) {
+      val track = queueController.trackAt(index) ?: return false
+      val queueSize = queueController.size()
+      releaseMediaPlayerOnly(alreadyStopped = false)
+      val activeGeneration = queueController.setActiveIndex(index)
+      requestPlaybackFocus()
+
+      return runCatching {
+          val mp = MediaPlayer()
+          mp.setAudioAttributes(
+            AudioAttributes.Builder()
+              .setUsage(AudioAttributes.USAGE_MEDIA)
+              .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+              .build(),
+          )
+          mp.setDataSource(context, track.uri)
+          mp.prepare()
+          mp.setOnCompletionListener { finishedPlayer ->
+            mainHandler.post {
+              handleTrackCompletionOnMain(finishedPlayer, activeGeneration)
             }
-        mediaPlayer = mp
-        _localTrackTitle.value =
-          if (queue.size > 1) "${index + 1}/${queue.size} · ${track.title}" else track.title
-        _playbackState.value = playbackTracker.onLocalStarted()
-        // When OEM firmware blocks Session 0, attach DSP effects directly to each MediaPlayer session
-        if (!sessionZeroSupported || (!_diagnostics.value.equalizerAvailable && activeEffectSessionId != mp.audioSessionId)) {
-          reinitializeEffects(mp.audioSessionId)
-        } else {
-          reapplyLastProfile()
+          }
+          mp.setOnErrorListener { failedPlayer, _, _ ->
+            mainHandler.post {
+              handleTrackCompletionOnMain(failedPlayer, activeGeneration)
+            }
+            true
+          }
+          mp.start()
+
+          mediaPlayer = mp
+          _localTrackTitle.value =
+            if (queueSize > 1) "${index + 1}/$queueSize · ${track.title}" else track.title
+          _playbackState.value = playbackTracker.onLocalStarted()
+
+          // When OEM firmware blocks Session 0, attach DSP effects directly to each MediaPlayer session
+          if (!sessionZeroSupported || (!_diagnostics.value.equalizerAvailable && activeEffectSessionId != mp.audioSessionId)) {
+            reinitializeEffects(mp.audioSessionId)
+          } else {
+            reapplyLastProfile()
+          }
+          true
         }
-        true
+        .getOrElse {
+          releaseMediaPlayerOnly(alreadyStopped = true)
+          _playbackState.value = playbackTracker.onLocalStopped()
+          false
+        }
+    }
+  }
+
+  private fun handleTrackCompletionOnMain(finishedPlayer: MediaPlayer, completedGeneration: Long) {
+    synchronized(playerLock) {
+      if (mediaPlayer !== finishedPlayer) return
+      val nextIdx = queueController.nextIndexAfterCompletion(completedGeneration)
+      if (nextIdx != null) {
+        if (playFromIndexUntilPlayable(startIndex = nextIdx)) {
+          return
+        }
       }
-      .getOrElse {
-        releaseMediaPlayerOnly()
-        _playbackState.value = playbackTracker.onLocalStopped()
-        false
-      }
+      releaseMediaPlayerOnly(alreadyStopped = true)
+      abandonPlaybackFocus()
+      queueController.resetToStartAfterCompletion()
+      _playbackState.value = playbackTracker.onLocalCompleted()
+    }
   }
 
   fun toggleLocalPlayPause(): Boolean {
-    val mp = mediaPlayer
-    if (mp == null) {
-      if (trackQueue.isNotEmpty()) {
-        val idx = currentTrackIndex.coerceIn(0, trackQueue.lastIndex)
-        return playTrackAtIndex(idx)
+    synchronized(playerLock) {
+      val nowMs = System.currentTimeMillis()
+      val mp = mediaPlayer
+      if (mp == null) {
+        val resumeIdx = queueController.resumeIndex() ?: return false
+        if (!playbackTracker.canAcceptButtonPress(nowMs)) return true
+        return playFromIndexUntilPlayable(startIndex = resumeIdx)
       }
-      return false
-    }
-    return runCatching {
-        if (mp.isPlaying) {
-          mp.pause()
-          _playbackState.value = playbackTracker.onLocalPaused()
-        } else {
-          mp.start()
-          _playbackState.value = playbackTracker.onLocalResumed()
+      if (!playbackTracker.canAcceptButtonPress(nowMs)) return true
+      return runCatching {
+          if (mp.isPlaying) {
+            mp.pause()
+            queueController.markManuallyPaused()
+            _playbackState.value = playbackTracker.onLocalPaused(nowMs)
+          } else {
+            requestPlaybackFocus()
+            mp.start()
+            queueController.markManuallyResumed()
+            _playbackState.value = playbackTracker.onLocalResumed(nowMs)
+          }
+          true
         }
-        true
-      }
-      .getOrDefault(false)
+        .getOrDefault(false)
+    }
   }
 
   fun togglePlayPauseOrExternal(dispatchExternalKey: () -> Unit): PlaybackVisualState {
     if (toggleLocalPlayPause()) {
       return _playbackState.value
     }
+    val nowMs = System.currentTimeMillis()
+    if (!playbackTracker.canAcceptButtonPress(nowMs)) {
+      return _playbackState.value
+    }
     dispatchExternalKey()
-    val next = playbackTracker.onExternalButtonPressed(System.currentTimeMillis())
+    val next = playbackTracker.onExternalButtonPressed(nowMs)
     _playbackState.value = next
     return next
   }
 
-  private fun releaseMediaPlayerOnly() {
-    runCatching { mediaPlayer?.stop() }
-    runCatching { mediaPlayer?.release() }
+  private fun releaseMediaPlayerOnly(alreadyStopped: Boolean) {
+    val mp = mediaPlayer ?: return
     mediaPlayer = null
+    runCatching { mp.setOnCompletionListener(null) }
+    runCatching { mp.setOnErrorListener(null) }
+    if (!alreadyStopped) {
+      runCatching { if (mp.isPlaying) mp.stop() }
+    }
+    runCatching { mp.release() }
   }
 
   fun stopLocalAudio() {
-    releaseMediaPlayerOnly()
-    trackQueue = emptyList()
-    currentTrackIndex = -1
-    _localTrackTitle.value = null
-    _playbackState.value = playbackTracker.onLocalStopped()
+    synchronized(playerLock) {
+      releaseMediaPlayerOnly(alreadyStopped = false)
+      queueController.clear()
+      abandonPlaybackFocus()
+      _localTrackTitle.value = null
+      _playbackState.value = playbackTracker.onLocalStopped()
+    }
   }
 
   fun onExternalPlayerLaunched() {
-    releaseMediaPlayerOnly()
-    trackQueue = emptyList()
-    currentTrackIndex = -1
-    _localTrackTitle.value = null
-    _playbackState.value = playbackTracker.onExternalPlayerLaunched(System.currentTimeMillis())
+    synchronized(playerLock) {
+      releaseMediaPlayerOnly(alreadyStopped = false)
+      queueController.clear()
+      abandonPlaybackFocus()
+      _localTrackTitle.value = null
+      _playbackState.value = playbackTracker.onExternalPlayerLaunched(System.currentTimeMillis())
+    }
   }
 
   fun refreshPlaybackState(): PlaybackVisualState {
-    val mp = mediaPlayer
-    val localPlaying = mp != null && runCatching { mp.isPlaying }.getOrDefault(false)
-    val next =
-      playbackTracker.poll(
-        hasLocalPlayer = mp != null,
-        localIsPlaying = localPlaying,
-        externalMusicActive = detectExternalPlaybackActive(),
-        isCallActive = _isCallAudioActive.value,
-        nowMs = System.currentTimeMillis(),
-      )
-    _playbackState.value = next
-    return next
+    synchronized(playerLock) {
+      val mp = mediaPlayer
+      val localPlaying = mp != null && runCatching { mp.isPlaying }.getOrDefault(false)
+      val next =
+        playbackTracker.poll(
+          hasLocalPlayer = mp != null,
+          localIsPlaying = localPlaying,
+          externalMusicActive = detectExternalPlaybackActive(),
+          isCallActive = _isCallAudioActive.value,
+          nowMs = System.currentTimeMillis(),
+        )
+      _playbackState.value = next
+      return next
+    }
+  }
+
+  private val audioFocusListener =
+    AudioManager.OnAudioFocusChangeListener { focusChange ->
+      if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+        synchronized(playerLock) {
+          hasAudioFocus = false
+          val mp = mediaPlayer ?: return@synchronized
+          if (runCatching { mp.isPlaying }.getOrDefault(false)) {
+            runCatching { mp.pause() }
+            queueController.markManuallyPaused()
+            _playbackState.value = playbackTracker.onLocalPaused()
+          }
+        }
+      }
+    }
+
+  private fun requestPlaybackFocus() {
+    if (hasAudioFocus) return
+    val granted =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val req =
+          (cachedFocusRequest as? AudioFocusRequest)
+            ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+              .setAudioAttributes(
+                AudioAttributes.Builder()
+                  .setUsage(AudioAttributes.USAGE_MEDIA)
+                  .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                  .build(),
+              )
+              .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
+              .build()
+              .also { cachedFocusRequest = it }
+        runCatching { audioManager.requestAudioFocus(req) }.getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+      } else {
+        @Suppress("DEPRECATION")
+        runCatching {
+            audioManager.requestAudioFocus(
+              audioFocusListener,
+              AudioManager.STREAM_MUSIC,
+              AudioManager.AUDIOFOCUS_GAIN,
+            )
+          }
+          .getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+      }
+    hasAudioFocus = granted == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+  }
+
+  private fun abandonPlaybackFocus() {
+    if (!hasAudioFocus && cachedFocusRequest == null) return
+    hasAudioFocus = false
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val req = cachedFocusRequest as? AudioFocusRequest
+      if (req != null) {
+        runCatching { audioManager.abandonAudioFocusRequest(req) }
+      }
+    } else {
+      @Suppress("DEPRECATION")
+      runCatching { audioManager.abandonAudioFocus(audioFocusListener) }
+    }
   }
 
   private fun detectExternalPlaybackActive(): Boolean {
     if (_isCallAudioActive.value) return false
-    return runCatching { audioManager.isMusicActive }.getOrDefault(false)
+    val musicActive = runCatching { audioManager.isMusicActive }.getOrDefault(false)
+    if (!musicActive) return false
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val configs = runCatching { audioManager.activePlaybackConfigurations }.getOrNull()
+      if (!configs.isNullOrEmpty()) {
+        val hasMediaOrGame =
+          configs.any { cfg ->
+            val usage = cfg.audioAttributes.usage
+            usage == AudioAttributes.USAGE_MEDIA ||
+              usage == AudioAttributes.USAGE_GAME ||
+              usage == AudioAttributes.USAGE_UNKNOWN
+          }
+        if (!hasMediaOrGame) return false
+      }
+    }
+    return true
   }
 
   private fun queryDisplayName(uri: Uri): String? {
